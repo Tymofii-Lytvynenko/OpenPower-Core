@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import cast
 
+from src.client.services.game_settings_service import GameSettings
 from src.client.ui.core.instrumented_imgui import imgui
-from src.client.ui.core.template_widgets import TemplateWidgets
+from src.client.ui.core.native_flow_controls import NativeFlowControls
+from src.client.ui.core.template_widgets import TemplateWidgets, native_slot_flow
 from src.client.ui.core.testability import semantic_region
 from src.client.ui.core.theme import GAMETHEME
 from src.client.ui.layouts.template_layout import active_template_layout
@@ -36,7 +39,7 @@ class REFERENCEOptionsWindowContent:
 
     def apply(self) -> bool | None:
         applied = self._forward("apply")
-        if applied is False and self._source_tabs_only:
+        if applied is False:
             self._active_tab = 0
         return applied if isinstance(applied, bool) else None
 
@@ -59,16 +62,16 @@ class REFERENCEOptionsWindowContent:
             self._active_tab = 0
         session = active_template_layout()
         if session is None:
-            self._settings_content.render(max_height=max_height)
+            self._render_native(max_height, profile_controls, opening)
             return
 
         tabs = TemplateWidgets("Options_Window/frmInner")
         tab_layout = session.apply_tab_page_runtime_geometry(tabs.path("tabOptions"))
-        tabs.frame("tabOptions")
         if tab_layout is None:
-            self._settings_content.render(max_height=max_height)
+            self._render_native(max_height, profile_controls, opening)
             return
 
+        tabs.frame("tabOptions")
         self._render_tab_buttons(tabs, session)
         key, label, source_page = _SOURCE_TABS[self._active_tab]
         region_id = f"{self._test_id_prefix}.options.tab.{key}.content"
@@ -88,6 +91,138 @@ class REFERENCEOptionsWindowContent:
                 self._render_sound(page)
             else:
                 self._render_openpower(page, session)
+
+    def _render_native(
+        self,
+        max_height: float | None,
+        profile_controls: Callable[[bool], None] | None,
+        opening: bool,
+    ) -> None:
+        # The native editor has the same three pages for every module, without
+        # requiring its assets. The old fourth OPENPOWER page maps to GRAPHICS.
+        if self._active_tab > 2:
+            self._active_tab = 1
+        controls = cast(NativeFlowControls, imgui)
+        with native_slot_flow():
+            for index, (key, label, _page) in enumerate(_SOURCE_TABS[:3]):
+                if index:
+                    controls.same_line()
+                selected = index == self._active_tab
+                controls.push_style_color(
+                    controls.Col_.button,
+                    GAMETHEME.colors.interaction_active
+                    if selected
+                    else GAMETHEME.colors.bg_input,
+                )
+                try:
+                    if controls.button(
+                        label, test_id=f"{self._test_id_prefix}.options.tab.{key}"
+                    ):
+                        self._active_tab = index
+                finally:
+                    controls.pop_style_color()
+            key, label, _page = _SOURCE_TABS[self._active_tab]
+            # Leave room for the container-owned Apply/Cancel buttons.
+            height = (
+                -34.0
+                if max_height is None
+                else max(1.0, max_height - controls.get_frame_height_with_spacing())
+            )
+            with semantic_region(
+                f"{self._test_id_prefix}.options.tab.{key}.content",
+                f"{label.title()} options",
+            ):
+                opened = controls.begin_child(
+                    f"##{self._test_id_prefix}_native_options_{key}",
+                    (0.0, height),
+                    False,
+                )
+                try:
+                    if opened:
+                        if self._active_tab == 0:
+                            self._render_native_profile(profile_controls, opening)
+                        elif self._active_tab == 1:
+                            self._settings_content.render_content()
+                        else:
+                            self._render_native_sound()
+                finally:
+                    controls.end_child()
+
+    def _render_native_profile(
+        self,
+        profile_controls: Callable[[bool], None] | None,
+        opening: bool,
+    ) -> None:
+        controls = cast(NativeFlowControls, imgui)
+        settings = cast(GameSettings, self._settings_content.options)
+        if self._source_tabs_only:
+            changed, name = controls.input_text(
+                "Player name",
+                settings.player_name,
+                test_id="options.source.profile.player_name",
+            )
+            if changed:
+                self._settings_content.update_options(player_name=name)
+        if profile_controls is not None:
+            profile_controls(opening)
+        changed, enabled = controls.checkbox(
+            "Autosave",
+            settings.autosave_enabled,
+            test_id="options.source.profile.autosave",
+        )
+        if changed:
+            self._settings_content.update_options(autosave_enabled=enabled)
+        settings = cast(GameSettings, self._settings_content.options)
+        if not settings.autosave_enabled:
+            return
+        changed, incremental = controls.checkbox(
+            "Incremental save",
+            settings.autosave_incremental,
+            test_id="options.source.profile.incremental",
+        )
+        if changed:
+            self._settings_content.update_options(autosave_incremental=incremental)
+        changed, interval = controls.input_int(
+            "Interval (minutes)",
+            settings.autosave_interval_minutes,
+            0,
+            0,
+            test_id="options.source.profile.interval",
+        )
+        if changed:
+            self._settings_content.update_options(
+                autosave_interval_minutes=max(1, interval)
+            )
+        changed, name = controls.input_text(
+            "Save file name",
+            settings.autosave_name,
+            test_id="options.source.profile.filename",
+        )
+        if changed:
+            self._settings_content.update_options(autosave_name=name)
+        if self._settings_content.autosave_validation_error:
+            controls.text_wrapped(
+                self._settings_content.autosave_validation_error,
+                test_id="options.source.profile.filename.error",
+            )
+
+    def _render_native_sound(self) -> None:
+        controls = cast(NativeFlowControls, imgui)
+        settings = cast(GameSettings, self._settings_content.options)
+        for key, label, attr, volume in (
+            ("music", "Music volume", "music_volume", settings.music_volume),
+            ("sound", "Sound volume", "sound_volume", settings.sound_volume),
+        ):
+            changed, value = controls.slider_float(
+                label,
+                volume * 100.0,
+                0.0,
+                100.0,
+                "%.0f%%",
+                test_id=f"options.source.sound.{key}",
+            )
+            if changed:
+                self._settings_content.update_options(**{attr: round(value / 100.0, 3)})
 
     def _render_tab_buttons(self, ui: TemplateWidgets, session) -> None:
         group_rect = session.rect_for(_TAB_PATH)

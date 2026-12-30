@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import cast
 
 from src.client.ui.core.instrumented_imgui import imgui
+from src.client.ui.core.native_flow_controls import NativeFlowControls
 from src.client.ui.core.primitives import UIPrimitives
 from src.client.ui.core.testability import set_widget_value
 from src.client.ui.core.theme import GAMETHEME, with_alpha
@@ -14,6 +17,20 @@ from src.client.ui.layouts.template_layout import (
     resume_template_layout,
     suspend_template_layout,
 )
+
+_NATIVE_SLOT_FLOW: ContextVar[bool] = ContextVar("native_slot_flow", default=False)
+
+
+@contextmanager
+def native_slot_flow():
+    """Allow selected slot widgets to flow when a source template is unavailable."""
+    layout_token = suspend_template_layout()
+    flow_token = _NATIVE_SLOT_FLOW.set(True)
+    try:
+        yield
+    finally:
+        _NATIVE_SLOT_FLOW.reset(flow_token)
+        resume_template_layout(layout_token)
 
 
 @contextmanager
@@ -764,7 +781,27 @@ class TemplateWidgets:
         session = active_template_layout()
         rect = self.rect(slot)
         if session is None or rect is None:
-            return False, fraction
+            if not _NATIVE_SLOT_FLOW.get():
+                return False, fraction
+            controls = cast(NativeFlowControls, imgui)
+            controls.begin_disabled(not enabled)
+            try:
+                changed, updated = UIPrimitives.slider_float(
+                    "",
+                    fraction,
+                    0.0,
+                    1.0,
+                    "%.2f",
+                    test_id=test_id,
+                    enabled=enabled,
+                )
+                if tooltip and controls.is_item_hovered(
+                    controls.HoveredFlags_.allow_when_disabled
+                ):
+                    controls.set_tooltip(tooltip)
+            finally:
+                controls.end_disabled()
+            return (changed and enabled), updated if enabled else fraction
 
         fraction = max(0.0, min(1.0, float(fraction)))
         updated = fraction

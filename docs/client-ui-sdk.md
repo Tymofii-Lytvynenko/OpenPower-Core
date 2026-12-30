@@ -51,7 +51,14 @@ Place the file next to mod.toml under a Python identifier in a modules directory
 Declare direct dependencies in the manifest and select the module explicitly.
 Use OPENPOWER_MOD_DIRS for external module roots. An independent game contributes
 a visible starting surface. A module without UI contributes no default gameplay.
-The existing menu, lobby and scenario setup still have strategic assumptions.
+New Session is the shared startup surface. Independent modules continue
+to contribute their own SessionSetup, including checkpoint namespace and
+selection tokens. The explicitly legacy-layout compatibility path adapts
+the authoritative preview's playable countries, uses the existing strategic
+freeplay and load tasks, keeps old profile saves in `user_data/saves`, and
+offers scenario setup only when enabled scenarios exist. The old strategic
+custom-game, tutorials and menus remain reachable as secondary options.
+This does not re-enable GameView or migrate the deferred Base gameplay HUD.
 
 ### Capabilities and lifetime
 

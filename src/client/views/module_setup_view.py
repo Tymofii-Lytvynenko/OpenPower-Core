@@ -1,9 +1,8 @@
-"""Module-owned session setup: country selection and profile checkpoint browser.
+"""Shared New Session screen for strategic and independent module setup.
 
-The view binds only through the module's ``SessionSetup`` contribution: the
-choices callback supplies candidate countries from a read-only preview snapshot
-and the checkpoint directory names the profile-scoped save root. The server
-revalidates every selection before a session becomes authoritative.
+Independent modules supply choices and a checkpoint namespace via SessionSetup.
+The strategic compatibility adapter uses the existing preview and legacy save
+root. Both paths launch new authoritative sessions; neither mutates the preview.
 """
 
 import logging
@@ -12,11 +11,19 @@ from typing import TYPE_CHECKING
 import arcade
 from imgui_bundle import imgui
 
+from src.client.services.legacy_session_setup import LegacySessionSetup
+from src.client.ui.components.reference_options_window_content import (
+    REFERENCEOptionsWindowContent,
+)
+from src.client.ui.components.settings_content import GameSettingsContent
+from src.client.ui.components.shared.generic_message_dialog import GenericMessageDialog
 from src.client.ui.core.composer import UIComposer
+from src.client.ui.core.primitives import UIPrimitives
 from src.client.ui.core.sdk_controls import input_text
 from src.client.ui.core.theme import GAMETHEME
 from src.client.views.base_view import BaseImGuiView
-from src.core.saves import list_profile_saves
+from src.core.saves import list_available_saves, list_profile_saves
+from src.shared.commands import LOCAL_SESSION_ACTOR_ID
 from src.shared.config import GameConfig
 from src.shared.ui_sdk import SessionSetup
 
@@ -31,7 +38,7 @@ class ModuleSetupView(BaseImGuiView):
     def __init__(
         self,
         window: "MainWindow",
-        setup: SessionSetup,
+        setup: SessionSetup | LegacySessionSetup,
         config: GameConfig,
         preview: "Snapshot | None",
     ):
@@ -49,6 +56,23 @@ class ModuleSetupView(BaseImGuiView):
             setup.new_game_toggle.default if setup.new_game_toggle else False
         )
         self.ui = UIComposer(GAMETHEME)
+        self._settings_open = False
+        self._settings_message = GenericMessageDialog()
+        factory = setup.autosave_action if isinstance(setup, SessionSetup) else None
+        self._settings_content = REFERENCEOptionsWindowContent(
+            GameSettingsContent(
+                window.settings,
+                window,
+                staged=True,
+                validate_autosave=(lambda name: factory(LOCAL_SESSION_ACTOR_ID, name))
+                if factory is not None
+                else None,
+                report_error=lambda message: self._settings_message.enqueue(
+                    "Settings", message, severity="warning"
+                ),
+            ),
+            "setup",
+        )
 
     def on_show_view(self):
         self.window.background_color = arcade.color.BLACK
@@ -63,9 +87,12 @@ class ModuleSetupView(BaseImGuiView):
             except Exception:
                 logger.exception("Module setup choices failed")
         try:
-            self.checkpoints = list_profile_saves(
-                self.config, self.setup.checkpoint_directory
-            )
+            if isinstance(self.setup, LegacySessionSetup):
+                self.checkpoints = list_available_saves(self.config)
+            else:
+                self.checkpoints = list_profile_saves(
+                    self.config, self.setup.checkpoint_directory
+                )
         except Exception:
             logger.exception("Profile checkpoint listing failed")
             self.checkpoints = []
@@ -127,7 +154,10 @@ class ModuleSetupView(BaseImGuiView):
             selection = self.selected_country
             if option:
                 selection = option.encode(selection, self.option_enabled)
-            self.window.nav.start_module_session(self.config, selection=selection)
+            if isinstance(self.setup, LegacySessionSetup):
+                self.window.nav.start_legacy_freeplay(self.config, selection)
+            else:
+                self.window.nav.start_module_session(self.config, selection=selection)
 
     def _draw_checkpoints(self):
         self.ui.draw_section_header(self.selected_checkpoint or "Checkpoints")
@@ -140,6 +170,89 @@ class ModuleSetupView(BaseImGuiView):
             if self.ui.draw_menu_button(label, h=30, test_id=f"setup.load.{name}"):
                 self.selected_checkpoint = name
         imgui.end_child()
+
+    def _load_checkpoint(self) -> None:
+        if self.selected_checkpoint is None:
+            return
+        if isinstance(self.setup, LegacySessionSetup):
+            # Legacy saves include their own validated player country; a new-game
+            # selection must not override that saved identity.
+            self.window.nav.load_saved_game(self.config, self.selected_checkpoint)
+        else:
+            self.window.nav.start_module_session(
+                self.config,
+                save_name=self.selected_checkpoint,
+                selection=self.selected_country,
+            )
+
+    def _open_settings(self) -> None:
+        self._settings_content.begin_session()
+        self._settings_open = True
+
+    def _draw_legacy_options(self) -> None:
+        width = float(imgui.get_content_region_avail().x)
+        spacing = float(imgui.get_style().item_spacing.x)
+        half = (width - spacing) / 2
+        scenarios = LegacySessionSetup.has_scenarios(self.preview)
+        if UIPrimitives.button(
+            "Custom Game…",
+            size=(half if scenarios else width, 30),
+            test_id="setup.custom_game",
+        ):
+            self.nav.show_new_game_screen(self.window.session, self.config)
+        if scenarios:
+            imgui.same_line()
+            if UIPrimitives.button(
+                "Scenario…", size=(half, 30), test_id="setup.scenario"
+            ):
+                self.nav.show_new_game_screen(
+                    self.window.session, self.config, scenario=True
+                )
+        if UIPrimitives.button(
+            "More options", size=(half, 30), test_id="setup.legacy_menu"
+        ):
+            self.nav.show_legacy_menu(self.window.session, self.config)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Esc returns to New Session")
+        imgui.same_line()
+        if UIPrimitives.button("Settings", size=(half, 30), test_id="setup.settings"):
+            self._open_settings()
+
+    def _draw_settings(self) -> None:
+        self.ui.draw_title("Settings")
+        available = float(imgui.get_content_region_avail().y)
+        self._settings_content.render(max_height=max(120.0, available - 104.0))
+        if (
+            self.ui.draw_menu_button("Apply", h=30, test_id="setup.settings.apply")
+            and self._settings_content.apply() is not False
+        ):
+            self._settings_open = False
+        if self.ui.draw_menu_button("Back", h=30, test_id="setup.settings.back"):
+            self._settings_content.discard()
+            self._settings_open = False
+
+    def _draw_setup(self, height: float) -> None:
+        self.ui.draw_title("New Session")
+        legacy = isinstance(self.setup, LegacySessionSetup)
+        # Reserve the footer and the module's optional toggle before sizing the
+        # scrollable country picker, including on the minimum-size window.
+        reserve = 510 if legacy else 472
+        if self.setup.new_game_toggle is not None:
+            reserve += 48
+        self._draw_countries(max(84, height - reserve))
+        self._draw_new_game()
+        self._draw_checkpoints()
+        if self.ui.draw_menu_button(
+            "Load Checkpoint",
+            h=36,
+            test_id="setup.load_checkpoint",
+            enabled=self.selected_checkpoint is not None,
+        ):
+            self._load_checkpoint()
+        if legacy:
+            self._draw_legacy_options()
+        elif self.ui.draw_menu_button("Settings", h=30, test_id="setup.settings"):
+            self._open_settings()
 
     def on_draw(self):
         self.clear()
@@ -158,21 +271,11 @@ class ModuleSetupView(BaseImGuiView):
         )
         if visible:
             try:
-                self.ui.draw_title("New Session")
-                self._draw_countries(max(84, height - 424))
-                self._draw_new_game()
-                self._draw_checkpoints()
-                if self.ui.draw_menu_button(
-                    "Load Checkpoint",
-                    h=36,
-                    test_id="setup.load_checkpoint",
-                    enabled=self.selected_checkpoint is not None,
-                ):
-                    self.window.nav.start_module_session(
-                        self.config,
-                        save_name=self.selected_checkpoint,
-                        selection=self.selected_country,
-                    )
+                if self._settings_open:
+                    self._draw_settings()
+                else:
+                    self._draw_setup(height)
             finally:
                 self.ui.end_panel()
+        self._settings_message.render()
         self.imgui.render()

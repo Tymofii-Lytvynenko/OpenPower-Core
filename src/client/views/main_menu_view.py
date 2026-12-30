@@ -26,7 +26,9 @@ class MainMenuView(BaseImGuiView):
         self.session = session
         self.config = config
         self.ui = UIComposer(GAMETHEME)
-        self._settings_content = GameSettingsContent(self.window.settings, self.window, staged=True)
+        self._settings_content = GameSettingsContent(
+            self.window.settings, self.window, staged=True
+        )
         self._menu_content = MainMenuContent(
             self.ui,
             self._settings_content,
@@ -34,7 +36,9 @@ class MainMenuView(BaseImGuiView):
                 lambda: self.nav.show_new_game_screen(self.session, self.config),
                 lambda: self.nav.show_load_game_screen(self.config),
                 self._exit_to_desktop,
-                on_scenario=lambda: self.nav.show_new_game_screen(self.session, self.config, scenario=True),
+                on_scenario=lambda: self.nav.show_new_game_screen(
+                    self.session, self.config, scenario=True
+                ),
             ),
         )
 
@@ -61,7 +65,7 @@ class MainMenuView(BaseImGuiView):
                 camera=self.cam_ctrl,
                 map_data=session.map_data,
                 map_img_path=map_path,
-                terrain_img_path=terrain_path
+                terrain_img_path=terrain_path,
             )
         else:
             # SYNC: Just grab the existing controller.
@@ -111,3 +115,15 @@ class MainMenuView(BaseImGuiView):
 
     def on_game_mouse_scroll(self, x, y, scroll_x, scroll_y):
         self.cam_ctrl.zoom_scroll(scroll_y)
+
+    def on_game_key_press(self, symbol, modifiers):
+        # The shared session screen is the parent of the compatibility menus.
+        from src.shared.ui_sdk import UIPlan
+
+        plan = getattr(self.session, "ui_plan", None)
+        if (
+            symbol == arcade.key.ESCAPE
+            and isinstance(plan, UIPlan)
+            and plan.legacy_layout
+        ):
+            self.nav.show_main_menu(self.session, self.config)

@@ -1,8 +1,6 @@
 import logging
 from typing import TYPE_CHECKING
 
-import arcade
-
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -18,10 +16,34 @@ class NavigationService:
 
     # --- MAIN MENU & INFRASTRUCTURE ---
 
+    def _legacy_setup_view(self, session: "SessionPort", config: "GameConfig"):
+        from src.client.services.legacy_session_setup import LegacySessionSetup
+        from src.client.views.module_setup_view import ModuleSetupView
+        from src.shared.ui_sdk import UIPlan
+
+        plan = getattr(session, "ui_plan", None)
+        if isinstance(plan, UIPlan) and plan.legacy_layout:
+            # A clean strategic preview is retained for the scenario/custom-game
+            # paths; it is never promoted to the authoritative player session.
+            self.window.setup_preview = session.get_state_snapshot()
+            return ModuleSetupView(
+                self.window, LegacySessionSetup(), config, self.window.setup_preview
+            )
+        return None
+
     def show_main_menu(self, session: "SessionPort", config: "GameConfig"):
         from src.client.views.main_menu_view import MainMenuView
 
         print("[Nav] Switching to Main Menu")
+        view = self._legacy_setup_view(session, config)
+        self.window.show_view(
+            view if view is not None else MainMenuView(session, config)
+        )
+
+    def show_legacy_menu(self, session: "SessionPort", config: "GameConfig") -> None:
+        """Keep the existing tutorials, credits and other strategic menus reachable."""
+        from src.client.views.main_menu_view import MainMenuView
+
         self.window.show_view(MainMenuView(session, config))
 
     def stop_game(self):
@@ -33,7 +55,8 @@ class NavigationService:
 
         def on_success(session):
             self.window.session = session
-            return MainMenuView(session, config)
+            view = self._legacy_setup_view(session, config)
+            return view if view is not None else MainMenuView(session, config)
 
         def on_failure(_error):
             # The stop task disposes its replacement session after a failed
@@ -74,8 +97,15 @@ class NavigationService:
     def return_to_module_setup(self) -> None:
         """Leave the authoritative world behind and reopen the module setup screen."""
         from src.client.tasks.session_startup import shutdown_session
+        from src.shared.ui_sdk import UIPlan
 
         session = getattr(self.window, "session", None)
+        plan = getattr(session, "ui_plan", None)
+        if isinstance(plan, UIPlan) and plan.legacy_layout:
+            # Legacy pregame requires a clean client/session, unlike the cached
+            # mapless module preview. Reuse the existing replacement task.
+            self.stop_game()
+            return
         shutdown_session(session)
         self.window.session = None
         config = self.window.game_config
@@ -130,6 +160,32 @@ class NavigationService:
             LoadGameTask(self.window, config, save_name),
             on_success,
             on_return=return_to_previous_view if previous_view is not None else None,
+        )
+
+    def start_legacy_freeplay(self, config: "GameConfig", selection: str) -> None:
+        """Use the authoritative strategic freeplay loader, not a preview or raw override."""
+        from src.client.tasks.freeplay_start_task import FreeplayStartTask
+        from src.client.tasks.session_startup import shutdown_session
+
+        previous_session = self.window.session
+        previous_view = self.window.current_view
+
+        def on_success(context):
+            self.window.session = context.session
+            try:
+                self.show_game_view(
+                    context.session, config, context.player_tag, context.start_pos
+                )
+            except Exception:
+                self.window.session = previous_session
+                raise
+            if context.session is not previous_session:
+                shutdown_session(previous_session)
+
+        self.show_loading(
+            FreeplayStartTask(self.window, config, selection),
+            on_success,
+            on_return=lambda: self.window.show_view(previous_view),
         )
 
     def show_game_view(

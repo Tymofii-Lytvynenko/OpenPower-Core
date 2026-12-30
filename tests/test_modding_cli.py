@@ -1,9 +1,13 @@
+import json
 import shutil
 import unittest
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from main import main
+from src.modding.scaffold import scaffold_mod
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -64,6 +68,61 @@ class TestModdingCli(unittest.TestCase):
 
         self.assertEqual(exit_code, 2)
         self.assertFalse((self.project_root / "unsafe").exists())
+
+
+def test_validate_external_module_and_declared_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = tmp_path / "engine"
+    configured = tmp_path / "configured"
+    external = tmp_path / "external"
+
+    scaffold_mod(project, "validator_builtin_fixture", dependencies=())
+    scaffold_mod(
+        configured,
+        "validator_dependency_fixture",
+        dependencies=["validator_builtin_fixture"],
+    )
+    scaffold_mod(
+        external,
+        "validator_requested_fixture",
+        dependencies=["validator_dependency_fixture"],
+    )
+    # The CLI must use both configured search-root sources, selecting the
+    # requested dependency stack instead of the profile's unrelated mod.
+    (project / "mods.json").write_text(
+        json.dumps(
+            {
+                "module_dirs": ["../configured/modules"],
+                "active_mods": ["unrelated_fixture"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OPENPOWER_MOD_DIRS", "../external/modules")
+
+    result = main(
+        [
+            "mod",
+            "validate",
+            "validator_requested_fixture",
+            "--project-root",
+            str(project),
+        ]
+    )
+
+    output = capsys.readouterr()
+    if result != 0:
+        raise AssertionError(output.out + output.err)
+    expected_lines = (
+        "Module 'validator_requested_fixture' is valid.",
+        "Load order: validator_builtin_fixture, validator_dependency_fixture, "
+        "validator_requested_fixture",
+        "Systems: 3",
+    )
+    for line in expected_lines:
+        if line not in output.out:
+            raise AssertionError(output.out)
 
 
 if __name__ == "__main__":

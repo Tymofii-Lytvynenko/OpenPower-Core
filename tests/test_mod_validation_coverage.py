@@ -23,7 +23,7 @@ def test_validate_mod_reports_missing_module(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(validation, "discover_mods", lambda _path: {})
+    monkeypatch.setattr(validation, "discover_mods_in_dirs", lambda _path: {})
 
     with pytest.raises(FileNotFoundError, match="fixture_mod.*modules"):
         validate_mod(tmp_path, "fixture_mod")
@@ -35,7 +35,9 @@ def test_validate_mod_rejects_directory_manifest_id_mismatch(
 ) -> None:
     manifest = _manifest(tmp_path)
     manifest.path = tmp_path / "modules" / "renamed_mod"
-    monkeypatch.setattr(validation, "discover_mods", lambda _path: {"fixture_mod": manifest})
+    monkeypatch.setattr(
+        validation, "discover_mods_in_dirs", lambda _path: {"fixture_mod": manifest}
+    )
 
     with pytest.raises(ValueError, match="must match manifest id"):
         validate_mod(tmp_path, "fixture_mod")
@@ -52,7 +54,9 @@ def test_validate_mod_rejects_invalid_dependencies(
     dependencies: object,
 ) -> None:
     manifest = _manifest(tmp_path, dependencies=dependencies)
-    monkeypatch.setattr(validation, "discover_mods", lambda _path: {"fixture_mod": manifest})
+    monkeypatch.setattr(
+        validation, "discover_mods_in_dirs", lambda _path: {"fixture_mod": manifest}
+    )
 
     with pytest.raises(TypeError, match="dependencies must be non-empty strings"):
         validate_mod(tmp_path, "fixture_mod")
@@ -64,9 +68,17 @@ def test_validate_mod_builds_report_and_restores_import_path(
 ) -> None:
     root = tmp_path.resolve()
     manifest = _manifest(root)
-    monkeypatch.setattr(validation, "discover_mods", Mock(return_value={"fixture_mod": manifest}))
+    monkeypatch.setattr(
+        validation,
+        "discover_mods_in_dirs",
+        Mock(return_value={"fixture_mod": manifest}),
+    )
 
-    config = SimpleNamespace()
+    config = SimpleNamespace(
+        module_dirs=[root / "modules"],
+        requested_mods=["fixture_mod"],
+        active_mods=["fixture_mod"],
+    )
     config_factory = Mock(return_value=config)
     monkeypatch.setattr(validation, "GameConfig", config_factory)
 
@@ -78,7 +90,10 @@ def test_validate_mod_builds_report_and_restores_import_path(
 
     session = SimpleNamespace(
         engine=SimpleNamespace(
-            execution_order=[SimpleNamespace(id="system_b"), SimpleNamespace(id="system_a")],
+            execution_order=[
+                SimpleNamespace(id="system_b"),
+                SimpleNamespace(id="system_a"),
+            ],
             handled_action_types=[SecondAction, FirstAction],
         ),
         schemas=SimpleNamespace(table_names=("regions", "countries")),
@@ -86,19 +101,17 @@ def test_validate_mod_builds_report_and_restores_import_path(
         tick=Mock(),
     )
     create_session = Mock(return_value=session)
-    monkeypatch.setattr(validation, "GameSession", SimpleNamespace(create_headless=create_session))
+    monkeypatch.setattr(
+        validation, "GameSession", SimpleNamespace(create_headless=create_session)
+    )
 
     import_path = str(root)
-    assert import_path not in sys.path
+    if import_path in sys.path:
+        raise AssertionError(sys.path)
 
     report = validate_mod(root, " fixture_mod ")
 
-    assert report.mod_id == "fixture_mod"
-    assert report.load_order == ("fixture_mod",)
-    assert report.system_ids == ("system_b", "system_a")
-    assert report.table_schemas == ("regions", "countries")
-    assert report.state_tables == ("countries", "regions")
-    assert report.action_types == tuple(
+    expected_actions = tuple(
         sorted(
             (
                 f"{FirstAction.__module__}.{FirstAction.__qualname__}",
@@ -106,25 +119,53 @@ def test_validate_mod_builds_report_and_restores_import_path(
             )
         )
     )
-    assert config.requested_mods == ["fixture_mod"]
-    assert config.active_mods == ["fixture_mod"]
-    assert config.dev_mode is True
-    config_factory.assert_called_once_with(root)
-    validation.discover_mods.assert_called_once_with(root / "modules")
+    actual = (
+        report.mod_id,
+        report.load_order,
+        report.system_ids,
+        report.table_schemas,
+        report.state_tables,
+        report.action_types,
+        config.requested_mods,
+        config.active_mods,
+        config.dev_mode,
+    )
+    expected = (
+        "fixture_mod",
+        ("fixture_mod",),
+        ("system_b", "system_a"),
+        ("regions", "countries"),
+        ("countries", "regions"),
+        expected_actions,
+        ["fixture_mod"],
+        ["fixture_mod"],
+        True,
+    )
+    if actual != expected or config.dev_mode is not True:
+        raise AssertionError(actual)
+    config_factory.assert_called_once_with(root, requested_mods=["fixture_mod"])
+    validation.discover_mods_in_dirs.assert_called_once_with([root / "modules"])
     create_session.assert_called_once_with(config)
     session.tick.assert_called_once_with(0.0)
-    assert import_path not in sys.path
+    if import_path in sys.path:
+        raise AssertionError(sys.path)
 
 
-def test_project_import_path_removes_inserted_entry_after_exception(tmp_path: Path) -> None:
+def test_project_import_path_removes_inserted_entry_after_exception(
+    tmp_path: Path,
+) -> None:
     import_path = str(tmp_path)
 
-    with pytest.raises(RuntimeError, match="session failed"):
-        with _project_import_path(tmp_path):
-            assert sys.path[0] == import_path
-            raise RuntimeError("session failed")
+    with (
+        pytest.raises(RuntimeError, match="session failed"),
+        _project_import_path(tmp_path),
+    ):
+        if sys.path[0] != import_path:
+            raise AssertionError(sys.path)
+        raise RuntimeError("session failed")
 
-    assert import_path not in sys.path
+    if import_path in sys.path:
+        raise AssertionError(sys.path)
 
 
 def test_project_import_path_preserves_preexisting_entry(tmp_path: Path) -> None:
@@ -133,7 +174,9 @@ def test_project_import_path_preserves_preexisting_entry(tmp_path: Path) -> None
 
     try:
         with _project_import_path(tmp_path):
-            assert sys.path[0] == import_path
-        assert sys.path.count(import_path) == 1
+            if sys.path[0] != import_path:
+                raise AssertionError(sys.path)
+        if sys.path.count(import_path) != 1:
+            raise AssertionError(sys.path)
     finally:
         sys.path.remove(import_path)

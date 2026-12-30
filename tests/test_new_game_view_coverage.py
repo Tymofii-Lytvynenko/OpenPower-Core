@@ -309,8 +309,8 @@ def test_render_ui_routes_scenario_and_country_setup_callbacks(monkeypatch):
     NewGameView._render_ui(view)
     freeplay_args = view.freeplay_setup_window.render.call_args.args
     assert freeplay_args[:6] == (1280, 720, [("USA", "USA - USA")], None, "", False)
-    freeplay_args[10]()
-    assert view.setup_stage == "scenario"
+    assert freeplay_args[10] is None
+    assert view.setup_stage == "freeplay"
 
     view = view_stub(state)
     view._return_to_main_menu()

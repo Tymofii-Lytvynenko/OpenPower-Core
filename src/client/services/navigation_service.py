@@ -185,7 +185,11 @@ class NavigationService:
         self.show_loading(
             FreeplayStartTask(self.window, config, selection),
             on_success,
-            on_return=lambda: self.window.show_view(previous_view),
+            on_return=(
+                (lambda: self.window.show_view(previous_view))
+                if previous_view is not None
+                else None
+            ),
         )
 
     def show_game_view(

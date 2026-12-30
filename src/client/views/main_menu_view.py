@@ -1,5 +1,5 @@
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import arcade
 
@@ -16,6 +16,7 @@ from src.client.views.base_view import BaseImGuiView
 from src.core.paths import resolve_region_map_path
 
 if TYPE_CHECKING:
+    from src.client.window import MainWindow
     from src.shared.config import GameConfig
     from src.shared.protocols import SessionPort
 
@@ -26,19 +27,17 @@ class MainMenuView(BaseImGuiView):
         self.session = session
         self.config = config
         self.ui = UIComposer(GAMETHEME)
+        window = cast("MainWindow", self.window)
         self._settings_content = GameSettingsContent(
-            self.window.settings, self.window, staged=True
+            window.settings, window, staged=True
         )
         self._menu_content = MainMenuContent(
             self.ui,
             self._settings_content,
             build_main_menu_actions(
-                lambda: self.nav.show_new_game_screen(self.session, self.config),
-                lambda: self.nav.show_load_game_screen(self.config),
+                lambda: window.nav.show_new_game_screen(self.session, self.config),
+                lambda: window.nav.show_load_game_screen(self.config),
                 self._exit_to_desktop,
-                on_scenario=lambda: self.nav.show_new_game_screen(
-                    self.session, self.config, scenario=True
-                ),
             ),
         )
 
@@ -126,4 +125,6 @@ class MainMenuView(BaseImGuiView):
             and isinstance(plan, UIPlan)
             and plan.legacy_layout
         ):
-            self.nav.show_main_menu(self.session, self.config)
+            cast("MainWindow", self.window).nav.show_main_menu(
+                self.session, self.config
+            )

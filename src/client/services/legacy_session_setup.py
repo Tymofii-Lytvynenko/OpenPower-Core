@@ -20,23 +20,11 @@ class LegacySessionSetup:
         countries = preview.tables.get("countries")
         if countries is None or "id" not in countries.columns:
             return ()
-        tags = filter_playable_countries(countries).sort("id")["id"]
+        tags: list[object] = (
+            filter_playable_countries(countries).sort("id")["id"].to_list()
+        )
         return tuple(
             (tag, f"{tag} - {resolve_country_name(preview, tag)}")
             for raw_tag in tags
             if (tag := str(raw_tag or "").strip().upper())
-        )
-
-    @staticmethod
-    def has_scenarios(preview: Snapshot | None) -> bool:
-        scenarios = (
-            preview.tables.get("campaign_scenarios") if preview is not None else None
-        )
-        return bool(
-            scenarios is not None
-            and "id" in scenarios.columns
-            and any(
-                row.get("id") and bool(row.get("enabled", True))
-                for row in scenarios.to_dicts()
-            )
         )

@@ -69,6 +69,7 @@ class TestFreeplaySetupWindow(unittest.TestCase):
         selected_country_id: str | None = None,
         selected_party_name: str = "",
         party_available: bool = True,
+        scenarios_available: bool = True,
     ) -> dict[str, list[object]]:
         calls: dict[str, list[object]] = {
             "select_country": [],
@@ -107,7 +108,9 @@ class TestFreeplaySetupWindow(unittest.TestCase):
                 on_open_profile=lambda: calls["open_profile"].append(True),
                 on_open_party=lambda: calls["open_party"].append(True),
                 on_start=lambda: calls["start"].append(True),
-                on_open_scenarios=lambda: calls["open_scenarios"].append(True),
+                on_open_scenarios=(
+                    lambda: calls["open_scenarios"].append(True)
+                ) if scenarios_available else None,
                 on_cancel=lambda: calls["cancel"].append(True),
             )
         return calls
@@ -186,3 +189,11 @@ class TestFreeplaySetupWindow(unittest.TestCase):
                 else:
                     self.assertEqual(recorded, [], msg=f"{button_label} -> {key}")
             self.assertEqual(fake_imgui.disabled_stack, [])
+
+    def test_local_freeplay_does_not_expose_scenario_button(self) -> None:
+        fake_imgui = _FakeImgui(clicked_buttons={"SCENARIOS...", "START FREEPLAY"})
+        calls = self._render_window(
+            fake_imgui, selected_country_id="USA", scenarios_available=False
+        )
+        self.assertEqual(calls["open_scenarios"], [])
+        self.assertEqual(calls["start"], [True])

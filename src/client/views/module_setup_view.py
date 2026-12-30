@@ -193,25 +193,21 @@ class ModuleSetupView(BaseImGuiView):
         width = float(imgui.get_content_region_avail().x)
         spacing = float(imgui.get_style().item_spacing.x)
         half = (width - spacing) / 2
-        scenarios = LegacySessionSetup.has_scenarios(self.preview)
-        if UIPrimitives.button(
-            "Custom Game…",
-            size=(half if scenarios else width, 30),
-            test_id="setup.custom_game",
+        session = self.window.session
+        if (
+            UIPrimitives.button(
+                "Custom Game…", size=(width, 30), test_id="setup.custom_game"
+            )
+            and session is not None
         ):
-            self.nav.show_new_game_screen(self.window.session, self.config)
-        if scenarios:
-            imgui.same_line()
-            if UIPrimitives.button(
-                "Scenario…", size=(half, 30), test_id="setup.scenario"
-            ):
-                self.nav.show_new_game_screen(
-                    self.window.session, self.config, scenario=True
-                )
-        if UIPrimitives.button(
-            "More options", size=(half, 30), test_id="setup.legacy_menu"
+            self.window.nav.show_new_game_screen(session, self.config)
+        if (
+            UIPrimitives.button(
+                "More options", size=(half, 30), test_id="setup.legacy_menu"
+            )
+            and session is not None
         ):
-            self.nav.show_legacy_menu(self.window.session, self.config)
+            self.window.nav.show_legacy_menu(session, self.config)
         if imgui.is_item_hovered():
             imgui.set_tooltip("Esc returns to New Session")
         imgui.same_line()

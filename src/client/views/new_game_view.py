@@ -36,6 +36,8 @@ COUNTRY_SELECTION_FOCUS_DISTANCE = 1.55
 
 class NewGameView(BaseImGuiView):
     def __init__(self, session: "SessionPort", config: GameConfig, *, scenario: bool = False):
+        if scenario:
+            raise ValueError("Scenario setup is planned for a future release.")
         super().__init__()
         self.session = session 
         self.config = config
@@ -44,7 +46,7 @@ class NewGameView(BaseImGuiView):
         
         self.net = NetworkClient(session)
         
-        self.setup_stage = "scenario" if scenario else "freeplay"
+        self.setup_stage = "freeplay"
         self.scenario_selection_window = CampaignScenarioSelectionWindow()
         self.freeplay_setup_window = FreeplaySetupWindow()
         self.single_player_setup_window = SinglePlayerSetupWindow()
@@ -254,7 +256,7 @@ class NewGameView(BaseImGuiView):
                 lambda: self._open_country_profile(state),
                 lambda: self._open_party_selection(state),
                 self._start_game,
-                self._enter_scenario_selection,
+                None,
                 self._return_to_main_menu,
             )
 

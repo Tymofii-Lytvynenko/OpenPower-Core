@@ -55,9 +55,10 @@ New Session is the shared startup surface. Independent modules continue
 to contribute their own SessionSetup, including checkpoint namespace and
 selection tokens. The explicitly legacy-layout compatibility path adapts
 the authoritative preview's playable countries, uses the existing strategic
-freeplay and load tasks, keeps old profile saves in `user_data/saves`, and
-offers scenario setup only when enabled scenarios exist. The old strategic
-custom-game, tutorials and menus remain reachable as secondary options.
+freeplay and load tasks and keeps old profile saves in `user_data/saves`.
+Scenario and multiplayer launch are unavailable in this release, even if the
+preview contains scenario records. The old strategic custom-game, tutorials
+and menus remain reachable as secondary options.
 This does not re-enable GameView or migrate the deferred Base gameplay HUD.
 
 ### Capabilities and lifetime

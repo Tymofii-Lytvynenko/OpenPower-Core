@@ -431,3 +431,20 @@ def test_inspection_snapshot_serializes_readonly_nested_command_results():
         json.loads(json.dumps(snapshot))["command_results"][0]["details"]["items"]
         == [1, 2]
     )
+
+
+def test_update_keeps_one_session_reference_during_worker_replacement() -> None:
+    window = _window()
+
+    class ReplacedSession(FakeSession):
+        @property
+        def telemetry(self):
+            # The background stop task clears the reference between reads.
+            window.session = None
+            return None
+
+    session = ReplacedSession()
+    window.session = session
+    window.on_update(0.25)
+    session.tick.assert_called_once_with(0.25)
+    check(window.session is None)

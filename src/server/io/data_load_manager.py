@@ -1,6 +1,6 @@
 import dataclasses
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -42,11 +42,14 @@ class DataLoader:
         config: GameConfig,
         migrations: MigrationRegistry | None = None,
         schema_registry: WorldSchemaRegistry | None = None,
+        *,
+        checkpoint_schema_versions: Mapping[str, int] | None = None,
     ):
         self.config = config
         self.save_root = save_directory(config)
         self.migrations = migrations or MigrationRegistry(CORE_SAVE_MIGRATIONS)
         self.schema_registry = schema_registry
+        self.checkpoint_schema_versions = dict(checkpoint_schema_versions or {})
 
     # =========================================================================
     #  PART 1: SAVE GAME LOADING (Reflection Based)
@@ -138,12 +141,13 @@ class DataLoader:
     def _validate_schema_versions(
         self, meta_data: dict[str, Any], safe_name: str
     ) -> None:
-        if self.schema_registry is None:
-            return
         saved_versions = meta_data.get("schema_versions")
         if not isinstance(saved_versions, dict):
             return
-        current_versions = self.schema_registry.versions()
+        current_versions = (
+            self.schema_registry.versions() if self.schema_registry is not None else {}
+        )
+        current_versions.update(self.checkpoint_schema_versions)
         for table_name, raw_saved_version in saved_versions.items():
             if table_name not in current_versions:
                 continue

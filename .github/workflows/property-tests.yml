@@ -1,0 +1,29 @@
+name: Property tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  property:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m pytest tests/property -q --hypothesis-profile=ci
+      - name: Load the original game for the headless campaign fixture
+        uses: actions/checkout@v4
+        with:
+          repository: Tymofii-Lytvynenko/OpenPower
+          path: .ci-game
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /modules/base/
+            !/modules/base/assets/music/
+      - name: Select the base module for the legacy headless runner
+        run: |
+          echo '{"module_dirs":[".ci-game/modules"],"active_mods":["base"]}' > mods.json
+          python -m pytest tests/property -q -m slow --hypothesis-profile=ci

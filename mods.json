@@ -1,0 +1,4 @@
+{
+  "module_dirs": ["../OpenPower-SP2/modules"],
+  "active_mods": ["sp2"]
+}

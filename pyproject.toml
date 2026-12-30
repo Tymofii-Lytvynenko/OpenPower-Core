@@ -1,0 +1,293 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openpower-engine"
+version = "0.1.0"
+description = "Open-source grand strategy game engine built in Python."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE.md" }
+authors = [
+    { name = "Tymofii Lytvynenko" }
+]
+keywords = ["grand-strategy", "game-engine", "simulation", "polars", "arcade"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Games/Entertainment",
+]
+dependencies = [
+    "orjson",
+    "arcade",
+    "PyOpenGL",
+    "imgui-bundle",
+    "polars==1.36.1",
+    "pycountry",
+    "numpy",
+    "opencv-python",
+    "rtoml",
+    "unidecode",
+]
+
+[project.optional-dependencies]
+gis = [
+    "geopandas",
+    "rasterio",
+    "shapely",
+]
+dev = [
+    "basedpyright>=1.29",
+    "pyinstrument",
+    "hypothesis>=6.168.5,<7",
+    "import-linter>=2.15,<3",
+    "pip-audit>=2.9",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.14,<1",
+    "geopandas",
+    "rasterio",
+    "shapely",
+]
+
+[project.scripts]
+openpower = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"*" = ["*.toml", "*.tsv", "*.json", "*.png", "*.jpg", "*.jpeg", "*.glsl"]
+
+
+[tool.importlinter]
+root_packages = ["src", "modules"]
+exclude_type_checking_imports = false
+
+[[tool.importlinter.contracts]]
+name = "Shared is the lowest internal layer"
+id = "shared-is-leaf"
+type = "forbidden"
+source_modules = ["src.shared"]
+forbidden_modules = [
+    "src.core",
+    "src.engine",
+    "src.server",
+    "src.client",
+    "src.simulation",
+    "src.modding",
+    "modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core depends only on shared contracts"
+id = "core-isolation"
+type = "forbidden"
+source_modules = ["src.core"]
+forbidden_modules = [
+    "src.engine",
+    "src.server",
+    "src.client",
+    "src.simulation",
+    "src.modding",
+    "modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Engine is host and content agnostic"
+id = "engine-isolation"
+type = "forbidden"
+source_modules = ["src.engine"]
+forbidden_modules = [
+    "src.server",
+    "src.client",
+    "src.simulation",
+    "src.modding",
+    "modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Server has no client, tool, or mod implementation dependencies"
+id = "server-isolation"
+type = "forbidden"
+source_modules = ["src.server"]
+forbidden_modules = [
+    "src.client",
+    "src.simulation",
+    "src.modding",
+    "modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Client is limited to shared and core contracts"
+id = "client-isolation"
+type = "forbidden"
+source_modules = ["src.client"]
+forbidden_modules = [
+    "src.engine",
+    "src.server",
+    "src.simulation",
+    "src.modding",
+    "modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Gameplay modules use public contracts and declared module dependencies"
+id = "modules-isolation"
+type = "forbidden"
+source_modules = ["modules"]
+forbidden_modules = [
+    "src.engine",
+    "src.server",
+    "src.client",
+    "src.simulation",
+    "src.modding",
+]
+
+[[tool.importlinter.contracts]]
+name = "Server runtime layers depend in one direction"
+id = "server-engine-core-shared-layers"
+type = "layers"
+layers = ["src.server", "src.engine", "src.core", "src.shared"]
+
+[[tool.importlinter.contracts]]
+name = "Client presentation depends on core contracts"
+id = "client-core-shared-layers"
+type = "layers"
+layers = ["src.client", "src.core", "src.shared"]
+
+[[tool.importlinter.contracts]]
+name = "Gameplay modules depend on shared mechanisms"
+id = "modules-core-shared-layers"
+type = "layers"
+layers = ["modules", "src.core", "src.shared"]
+
+[[tool.importlinter.contracts]]
+name = "Client and server remain independent hosts"
+id = "client-server-independence"
+type = "independence"
+modules = ["src.client", "src.server"]
+
+[[tool.importlinter.contracts]]
+name = "Engine internals are not a mod API"
+id = "engine-internals-protected"
+type = "protected"
+protected_modules = [
+    "src.engine.simulator",
+    "src.engine.mod_manager",
+    "src.engine.command_pipeline",
+]
+allowed_importers = [
+    "src.engine",
+    "src.server.session",
+    "src.simulation.ui_testing.fixtures",
+]
+
+[dependency-groups]
+gis = [
+    "geopandas",
+    "rasterio",
+    "shapely",
+]
+dev = [
+    { include-group = "gis" },
+    "basedpyright>=1.29",
+    "hypothesis>=6.168.5,<7",
+    "import-linter>=2.15,<3",
+    "pip-audit>=2.9",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.14,<1",
+]
+
+
+[tool.pytest.ini_options]
+addopts = "-m 'not slow'"
+markers = ["slow: integration tests with filesystem or full simulation"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "TID251", "TID252"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"src.engine.simulator.Engine" = { msg = "The Engine is an internal runtime component; use the public shared mod API for extension code." }
+"src.engine.mod_manager.ModManager" = { msg = "ModManager is an internal runtime component; use the public shared mod API for extension code." }
+"src.engine.command_pipeline.CommandPipeline" = { msg = "CommandPipeline is an internal runtime component; use the public shared command contracts." }
+
+[tool.ruff.lint.per-file-ignores]
+"src/server/session.py" = ["TID251"]
+"src/simulation/ui_testing/fixtures.py" = ["TID251"]
+"tests/**/*.py" = ["TID251"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.basedpyright]
+venvPath = "."
+venv = ".venv"
+extraPaths = ["."]
+include = ["src", "modules", "tools", "utils"]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"
+baselineFile = ".basedpyright/baseline.json"
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportAny = "warning"
+reportExplicitAny = "warning"
+reportUnreachable = "warning"
+reportUnusedParameter = "warning"
+reportDeprecated = "warning"
+reportUnnecessaryComparison = "warning"
+reportUnnecessaryIsInstance = "warning"
+reportUnnecessaryCast = "warning"
+reportDuplicateImport = "error"
+reportIncompatibleMethodOverride = "error"
+reportIncompatibleVariableOverride = "error"
+reportMatchNotExhaustive = "error"
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "warning"
+
+[tool.coverage.run]
+branch = true
+source = ["src", "modules"]
+omit = ["tests/*", "tools/*", "utils/*"]
+
+[[tool.importlinter.contracts]]
+name = "Independent UI composition cannot pull in legacy gameplay"
+id = "independent-ui"
+type = "forbidden"
+source_modules = [
+    "src.client.ui.module_ui",
+    "src.client.views.module_view",
+]
+forbidden_modules = [
+    "src.client.views.game_view",
+    "src.client.ui.layouts.game_layout",
+    "src.client.ui.panels",
+]
+
+[[tool.importlinter.contracts]]
+name = "Gameplay navigation cannot select legacy hosts"
+id = "navigation-single-destination"
+type = "forbidden"
+source_modules = ["src.client.services.navigation_service"]
+forbidden_modules = [
+    "src.client.views.game_view",
+    "src.client.ui.layouts.game_layout",
+]

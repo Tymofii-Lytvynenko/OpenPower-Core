@@ -1,0 +1,493 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from src.client.controllers.camera_controller import CameraController
+from src.client.renderers.unit_projection_data import (
+    PreparedUnitProjectionData,
+    RegionAnchor,
+    UnitComposition,
+)
+from src.client.renderers.unit_projection_preparer import (
+    UnitGeographyResolver,
+    UnitProjectionDataPreparer,
+)
+from src.core.map.geo import EquirectangularProjection
+
+UNIT_BILLBOARD_BASE_WIDTH = 17.0
+UNIT_BILLBOARD_ZOOM_BONUS = 9.0
+UNIT_BILLBOARD_ASPECT_RATIO = 0.68
+
+
+@dataclass
+class ProjectedUnit:
+    unit_id: str
+    owner: str
+    unit_type: str
+    strength: int
+    current_region_id: int
+    target_region_id: int
+    screen_x: float
+    screen_y: float
+    distance_to_camera: float
+    width: float
+    height: float
+    movement_progress: float
+    is_moving: bool
+    readiness_status: str = "ready"
+    readiness_target: str = "ready"
+    readiness_progress: float = 0.0
+    readiness_transition_id: str = ""
+    readiness_eta_minute: int = 0
+    readiness_remaining_minutes: int = 0
+    readiness_remaining_label: str = ""
+    local_position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    stack_index: int = 0
+    stack_count: int = 1
+    stack_strength: int = 0
+    stack_bounds: tuple[float, float, float, float] | None = None
+    composition: UnitComposition | None = None
+
+    def contains(self, screen_x: float, screen_y: float) -> bool:
+        half_w = self.width * 0.5
+        half_h = self.height * 0.5
+        return (
+            self.screen_x - half_w <= screen_x <= self.screen_x + half_w
+            and self.screen_y - half_h <= screen_y <= self.screen_y + half_h
+        )
+
+
+class UnitProjectionService:
+    """
+    Projects spherical world-space unit anchors into screen-space billboards.
+    The renderer stays presentation-only while this service owns coordinate math.
+    """
+
+    def __init__(
+        self,
+        camera: CameraController,
+        map_width: int,
+        map_height: int,
+        globe_radius: float,
+        surface_offset: float = 0.0,
+        data_preparer: UnitProjectionDataPreparer | None = None,
+    ):
+        self.camera = camera
+        self.map_width = max(1, int(map_width))
+        self.map_height = max(1, int(map_height))
+        self.globe_radius = float(globe_radius)
+        # Billboards are drawn in screen space, so lifting their anchor above the
+        # globe creates visible parallax drift at close zoom instead of preventing
+        # z-fighting.
+        self.surface_radius = float(globe_radius + surface_offset)
+        projection = EquirectangularProjection(self.map_width, self.map_height)
+        self._data_preparer = (
+            data_preparer
+            if data_preparer is not None
+            else UnitProjectionDataPreparer(UnitGeographyResolver(projection))
+        )
+
+    def project_units(
+        self,
+        unit_rows: list[dict],
+        region_lookup: dict[int, RegionAnchor],
+        window_width: int,
+        window_height: int,
+        presentation_total_minutes: float | None = None,
+    ) -> list[ProjectedUnit]:
+        prepared = self.prepare_units(unit_rows, region_lookup)
+        return self.project_prepared_units(
+            prepared,
+            window_width,
+            window_height,
+            presentation_total_minutes,
+        )
+
+    def prepare_units(
+        self,
+        unit_rows: list[dict],
+        region_lookup: dict[int, RegionAnchor],
+        current_game_minute: float | None = None,
+    ) -> PreparedUnitProjectionData:
+        return self._data_preparer.prepare(
+            unit_rows,
+            region_lookup,
+            current_game_minute,
+        )
+
+    def project_prepared_units(
+        self,
+        prepared: PreparedUnitProjectionData,
+        window_width: int,
+        window_height: int,
+        presentation_total_minutes: float | None = None,
+    ) -> list[ProjectedUnit]:
+        if window_width <= 0 or window_height <= 0:
+            return []
+        if prepared.count == 0:
+            return []
+
+        self.camera.update_matrices(window_width, window_height)
+        vp_matrix, model_matrix = self.camera.get_cached_matrices()
+        if vp_matrix is None or model_matrix is None:
+            return []
+
+        camera_pos = np.array([0.0, 0.0, self.camera.distance], dtype=np.float32)
+        effective_progress = self._presentation_movement_progress(
+            prepared,
+            presentation_total_minutes,
+        )
+        local_positions = self._resolve_local_positions(prepared, effective_progress)
+        local_h = np.empty((prepared.count, 4), dtype=np.float32)
+        local_h[:, :3] = local_positions
+        local_h[:, 3] = 1.0
+
+        world_h = local_h @ model_matrix.T
+        world = world_h[:, :3]
+        normal = self._normalize_rows(world)
+        view_direction = camera_pos.reshape(1, 3) - world
+        facing = np.einsum("ij,ij->i", normal, view_direction) > -0.02
+
+        mvp_matrix = vp_matrix @ model_matrix
+        clip = local_h @ mvp_matrix.T
+        clip_w = clip[:, 3]
+        valid_w = np.abs(clip_w) >= 1e-6
+
+        ndc = np.empty((prepared.count, 3), dtype=np.float32)
+        ndc[valid_w] = clip[valid_w, :3] / clip_w[valid_w, None]
+        ndc[~valid_w] = 0.0
+
+        in_frame = (
+            (ndc[:, 0] >= -1.2)
+            & (ndc[:, 0] <= 1.2)
+            & (ndc[:, 1] >= -1.2)
+            & (ndc[:, 1] <= 1.2)
+        )
+        visible = facing & valid_w & in_frame
+        visible_indices = np.flatnonzero(visible)
+        if visible_indices.size == 0:
+            return []
+
+        screen_x = (ndc[:, 0] * 0.5 + 0.5) * float(window_width)
+        screen_y = (ndc[:, 1] * 0.5 + 0.5) * float(window_height)
+        distances = np.linalg.norm(view_direction, axis=1)
+        width, height = self._billboard_size()
+
+        sorted_indices = visible_indices[np.argsort(distances[visible_indices])[::-1]]
+        projected = [
+            ProjectedUnit(
+                unit_id=prepared.unit_ids[index],
+                owner=prepared.owners[index],
+                unit_type=prepared.unit_types[index],
+                composition=prepared.compositions[index],
+                strength=int(prepared.strengths[index]),
+                current_region_id=int(prepared.current_region_ids[index]),
+                target_region_id=int(prepared.target_region_ids[index]),
+                screen_x=float(screen_x[index]),
+                screen_y=float(screen_y[index]),
+                distance_to_camera=float(distances[index]),
+                width=width,
+                height=height,
+                movement_progress=float(effective_progress[index]),
+                is_moving=bool(prepared.is_moving[index]),
+                readiness_status=prepared.readiness_statuses[index],
+                readiness_target=prepared.readiness_targets[index],
+                readiness_progress=float(prepared.readiness_progress[index]),
+                readiness_transition_id=prepared.readiness_transition_ids[index],
+                readiness_eta_minute=int(prepared.readiness_eta_minutes[index]),
+                readiness_remaining_minutes=int(
+                    prepared.readiness_remaining_minutes[index]
+                ),
+                readiness_remaining_label=self._format_remaining(
+                    int(prepared.readiness_remaining_minutes[index])
+                ),
+                local_position=tuple(float(value) for value in local_positions[index]),
+            )
+            for index in sorted_indices
+        ]
+
+        self._apply_stack_offsets(projected, window_width, window_height)
+        return projected
+
+    def project_surface_ring(
+        self,
+        center_local_position: tuple[float, float, float],
+        angular_radius: float,
+        window_width: int,
+        window_height: int,
+        segments: int = 32,
+    ) -> list[tuple[float, float] | None]:
+        """Project a fixed geographic ring from the globe surface into screen space."""
+        if window_width <= 0 or window_height <= 0 or segments < 3:
+            return []
+
+        center = np.asarray(center_local_position, dtype=np.float32)
+        center_length = float(np.linalg.norm(center))
+        if center_length <= 1e-6:
+            return []
+        center /= center_length
+
+        reference = (
+            np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            if abs(float(center[1])) < 0.9
+            else np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        )
+        tangent_a = self._safe_normalize(np.cross(reference, center))
+        tangent_b = self._safe_normalize(np.cross(center, tangent_a))
+        angles = np.linspace(
+            0.0, 2.0 * np.pi, int(segments), endpoint=False, dtype=np.float32
+        )
+        directions = center.reshape(1, 3) * np.cos(angular_radius) + (
+            np.cos(angles)[:, None] * tangent_a.reshape(1, 3)
+            + np.sin(angles)[:, None] * tangent_b.reshape(1, 3)
+        ) * np.sin(angular_radius)
+        local_positions = directions * self.surface_radius
+
+        self.camera.update_matrices(window_width, window_height)
+        vp_matrix, model_matrix = self.camera.get_cached_matrices()
+        if vp_matrix is None or model_matrix is None:
+            return []
+
+        local_h = np.empty((segments, 4), dtype=np.float32)
+        local_h[:, :3] = local_positions
+        local_h[:, 3] = 1.0
+        world_h = local_h @ model_matrix.T
+        world = world_h[:, :3]
+        normal = self._normalize_rows(world)
+        camera_pos = np.array([0.0, 0.0, self.camera.distance], dtype=np.float32)
+        facing = np.einsum("ij,ij->i", normal, camera_pos.reshape(1, 3) - world) > -0.02
+
+        clip = local_h @ (vp_matrix @ model_matrix).T
+        clip_w = clip[:, 3]
+        valid_w = np.abs(clip_w) >= 1e-6
+        ndc = np.zeros((segments, 3), dtype=np.float32)
+        ndc[valid_w] = clip[valid_w, :3] / clip_w[valid_w, None]
+        in_frame = (
+            (ndc[:, 0] >= -1.2)
+            & (ndc[:, 0] <= 1.2)
+            & (ndc[:, 1] >= -1.2)
+            & (ndc[:, 1] <= 1.2)
+        )
+        visible = facing & valid_w & in_frame
+
+        screen_x = (ndc[:, 0] * 0.5 + 0.5) * float(window_width)
+        screen_y = (1.0 - (ndc[:, 1] * 0.5 + 0.5)) * float(window_height)
+        return [
+            (float(screen_x[index]), float(screen_y[index])) if visible[index] else None
+            for index in range(segments)
+        ]
+
+    def _presentation_movement_progress(
+        self,
+        prepared: PreparedUnitProjectionData,
+        presentation_total_minutes: float | None,
+    ) -> np.ndarray:
+        # Snapshots arrive less often than render frames; the schedule lets the
+        # overlay advance between snapshots without mutating authoritative state.
+        progress = prepared.movement_progress.copy()
+        if presentation_total_minutes is None:
+            return progress
+
+        valid_schedule = (
+            prepared.is_moving
+            & (prepared.target_region_ids > 0)
+            & (prepared.arrival_at_minutes > prepared.departed_at_minutes)
+        )
+        if np.any(valid_schedule):
+            progress[valid_schedule] = np.clip(
+                (
+                    float(presentation_total_minutes)
+                    - prepared.departed_at_minutes[valid_schedule]
+                )
+                / (
+                    prepared.arrival_at_minutes[valid_schedule]
+                    - prepared.departed_at_minutes[valid_schedule]
+                ),
+                0.0,
+                1.0,
+            )
+        return progress
+
+    def _resolve_local_positions(
+        self,
+        prepared: PreparedUnitProjectionData,
+        movement_progress: np.ndarray | None = None,
+    ) -> np.ndarray:
+        positions = prepared.source_vectors.copy()
+        progress = (
+            prepared.movement_progress
+            if movement_progress is None
+            else movement_progress
+        )
+        moving = (
+            prepared.is_moving & (prepared.target_region_ids > 0) & (progress > 0.0)
+        )
+        if np.any(moving):
+            positions[moving] = self._slerp_rows(
+                prepared.source_vectors[moving],
+                prepared.target_vectors[moving],
+                progress[moving],
+            )
+
+        return positions * self.surface_radius
+
+    def _slerp_rows(
+        self,
+        start: np.ndarray,
+        end: np.ndarray,
+        progress: np.ndarray,
+    ) -> np.ndarray:
+        t = np.clip(progress, 0.0, 1.0).astype(np.float32)
+        dots = np.clip(np.einsum("ij,ij->i", start, end), -1.0, 1.0)
+        result = np.empty_like(start)
+
+        linear = dots > 0.9995
+        if np.any(linear):
+            t_linear = t[linear, None]
+            result[linear] = self._normalize_rows(
+                start[linear] + (end[linear] - start[linear]) * t_linear
+            )
+
+        curved = ~linear
+        if np.any(curved):
+            curved_start = start[curved]
+            curved_end = end[curved]
+            curved_t = t[curved]
+            theta = np.arccos(dots[curved])
+            sin_theta = np.sin(theta)
+            safe = sin_theta > 1e-6
+            curved_result = curved_start.copy()
+
+            if np.any(safe):
+                safe_start = curved_start[safe]
+                safe_end = curved_end[safe]
+                safe_theta = theta[safe]
+                safe_sin = sin_theta[safe]
+                safe_t = curved_t[safe]
+                a = (np.sin((1.0 - safe_t) * safe_theta) / safe_sin)[:, None]
+                b = (np.sin(safe_t * safe_theta) / safe_sin)[:, None]
+                curved_result[safe] = self._normalize_rows(
+                    (safe_start * a) + (safe_end * b)
+                )
+
+            result[curved] = curved_result
+
+        return result
+
+    def _normalize_rows(self, values: np.ndarray) -> np.ndarray:
+        lengths = np.linalg.norm(values, axis=1)
+        safe = lengths > 1e-6
+        result = values.copy()
+        result[safe] = result[safe] / lengths[safe, None]
+        return result
+
+    def _format_remaining(self, minutes: int) -> str:
+        days, remainder = divmod(max(0, int(minutes)), 24 * 60)
+        hours = remainder // 60
+        return f"{days}d {hours}h" if days else f"{hours}h"
+
+    def _safe_normalize(self, value: np.ndarray) -> np.ndarray:
+        length = float(np.linalg.norm(value))
+        if length <= 1e-6:
+            return value
+        return value / length
+
+    def _billboard_size(self) -> tuple[float, float]:
+        zoom = (self.camera.max_distance - self.camera.distance) / max(
+            self.camera.max_distance - self.camera.min_distance,
+            1e-6,
+        )
+        width = (
+            UNIT_BILLBOARD_BASE_WIDTH
+            + max(0.0, min(1.0, zoom)) * UNIT_BILLBOARD_ZOOM_BONUS
+        )
+        return width, width * UNIT_BILLBOARD_ASPECT_RATIO
+
+    def _apply_stack_offsets(
+        self, units: list[ProjectedUnit], width: int = 0, height: int = 0
+    ) -> None:
+        groups: dict[tuple[int, int], list[ProjectedUnit]] = {}
+        for unit in units:
+            unit.stack_index = 0
+            unit.stack_count = 1
+            unit.stack_strength = int(unit.strength)
+            unit.stack_bounds = None
+            key = (round(unit.screen_x / 24.0), round(unit.screen_y / 24.0))
+            groups.setdefault(key, []).append(unit)
+
+        if len(units) > 1:
+            _separate_centers(units, width, height)
+
+        for group in groups.values():
+            if len(group) <= 1:
+                continue
+
+            stack_strength = sum(int(unit.strength) for unit in group)
+            for index, unit in enumerate(group):
+                unit.stack_index = index
+                unit.stack_count = len(group)
+                unit.stack_strength = stack_strength
+            # Only the last flag carries the counter for the entire stack.
+            group[-1].stack_bounds = (
+                min(u.screen_x - u.width * 0.5 for u in group),
+                min(u.screen_y - u.height * 0.5 for u in group),
+                max(u.screen_x + u.width * 0.5 for u in group),
+                max(u.screen_y + u.height * 0.5 for u in group),
+            )
+
+
+def _separate_centers(units: list[ProjectedUnit], width: int, height: int) -> None:
+    # All flags in one projection share a size. Reserve a five-pixel target
+    # around each rounded center, including across stack bucket boundaries.
+    dx = int(units[0].width * 0.5 + 0.5) + 2
+    dy = int(units[0].height * 0.5 + 0.5) + 2
+    radius = round(units[0].width * 2.5)
+    width = width or max(1, round(max(u.screen_x for u in units)) + radius + 1)
+    height = height or max(1, round(max(u.screen_y for u in units)) + radius + 1)
+    blocked = np.zeros((height, width), dtype=np.bool_)
+    offsets = np.arange(-radius, radius + 1, dtype=np.int32) ** 2
+    distance = offsets[:, None] + offsets
+    inside: list[tuple[ProjectedUnit, int, int]] = []
+    for unit in units:
+        x, y = round(unit.screen_x), round(unit.screen_y)
+        if 0 <= x < width and 0 <= y < height:
+            inside.append((unit, x, y))
+        else:
+            # A clipped flag still intercepts clicks at the viewport edge.
+            blocked[
+                max(0, y - dy) : max(0, y + dy + 1), max(0, x - dx) : max(0, x + dx + 1)
+            ] = True
+
+    for unit, x, y in inside:
+        if blocked[y, x]:
+            x, y = _nearest_center(blocked, distance, x, y, dx + 1, radius)
+            unit.screen_x, unit.screen_y = float(x), float(y)
+        blocked[max(0, y - dy) : y + dy + 1, max(0, x - dx) : x + dx + 1] = True
+
+
+def _nearest_center(
+    blocked: np.ndarray[tuple[int, ...], np.dtype[np.bool_]],
+    distance: np.ndarray[tuple[int, ...], np.dtype[np.int32]],
+    x: int,
+    y: int,
+    near: int,
+    radius: int,
+) -> tuple[int, int]:
+    # Most conflicts fit within half a flag. Only search the wider area
+    # when the small disk is full, with stable ties in screen row order.
+    for reach in (near, radius):
+        left, bottom = max(0, x - reach), max(0, y - reach)
+        right = min(x + reach + 1, blocked.shape[1])
+        top = min(y + reach + 1, blocked.shape[0])
+        area = blocked[bottom:top, left:right]
+        row, col = bottom - y + radius, left - x + radius
+        costs = distance[row : row + top - bottom, col : col + right - left]
+        scores = np.where(area, reach * reach + 1, costs)
+        best = int(scores.argmin())
+        if scores.flat[best] <= reach * reach:
+            j, i = divmod(best, right - left)
+            return left + i, bottom + j
+    # At saturation keep the geographic anchor within reach of a zoom.
+    return x, y

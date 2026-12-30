@@ -1,0 +1,242 @@
+{
+  "fixture": "tests/ui/fixtures/identity-trade.json",
+  "steps": [
+    {
+      "op": "input",
+      "target": "trade.offer.cash",
+      "value": 1000
+    },
+    {
+      "op": "click",
+      "target": "trade.offer.add_cash"
+    },
+    {
+      "op": "select",
+      "target": "trade.asset_category",
+      "value": "Regions"
+    },
+    {
+      "op": "select",
+      "target": "trade.offer.region",
+      "value": "Lviv (3)"
+    },
+    {
+      "op": "click",
+      "target": "trade.offer.add_region"
+    },
+    {
+      "op": "select",
+      "target": "trade.asset_category",
+      "value": "Technology"
+    },
+    {
+      "op": "click",
+      "target": "trade.offer.add_technology"
+    },
+    {
+      "op": "select",
+      "target": "trade.asset_category",
+      "value": "Cash"
+    },
+    {
+      "op": "input",
+      "target": "trade.request.cash",
+      "value": 500
+    },
+    {
+      "op": "click",
+      "target": "trade.request.add_cash"
+    },
+    {
+      "op": "select",
+      "target": "trade.asset_category",
+      "value": "Regions"
+    },
+    {
+      "op": "click",
+      "target": "trade.request.add_region"
+    },
+    {
+      "op": "select",
+      "target": "trade.asset_category",
+      "value": "Technology"
+    },
+    {
+      "op": "click",
+      "target": "trade.request.add_technology"
+    },
+    {
+      "op": "scroll",
+      "target": "trade.send"
+    },
+    {
+      "op": "click",
+      "target": "trade.send"
+    },
+    {
+      "op": "assert_action",
+      "type": "ActionCreateTradeDeal",
+      "fields": {
+        "source_country_tag": "UKR",
+        "target_country_tag": "POL",
+        "offered_assets": [
+          {
+            "type": "cash",
+            "amount": 1000
+          },
+          {
+            "type": "territory",
+            "region_id": 3
+          },
+          {
+            "type": "technology",
+            "branch": "land",
+            "level": 3
+          }
+        ],
+        "requested_assets": [
+          {
+            "type": "cash",
+            "amount": 500
+          },
+          {
+            "type": "territory",
+            "region_id": 4
+          },
+          {
+            "type": "technology",
+            "branch": "naval",
+            "level": 3
+          }
+        ]
+      }
+    },
+    {
+      "op": "assert_region",
+      "target": "trade.panel",
+      "visible": true,
+      "min_width": 630,
+      "min_height": 245
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-accept.row"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.view"
+    },
+    {
+      "op": "assert_region",
+      "target": "trade.panel",
+      "visible": true,
+      "min_width": 648,
+      "min_height": 423
+    },
+    {
+      "op": "assert",
+      "target": "trade.detail.proposer",
+      "label": "PROPOSER · POL"
+    },
+    {
+      "op": "click",
+      "target": "trade.page.offers"
+    },
+    {
+      "op": "assert_region",
+      "target": "trade.panel",
+      "visible": true,
+      "min_width": 630,
+      "min_height": 245
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.view"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-accept.accept"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-reject.row"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.view"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-reject.reject"
+    },
+    {
+      "op": "assert_action",
+      "type": "ActionRespondTradeDeal",
+      "count": 2,
+      "fields": {
+        "deal_id": "incoming-reject",
+        "accept": false
+      }
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-counter.row"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.view"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.incoming-counter.counter"
+    },
+    {
+      "op": "scroll",
+      "target": "trade.send"
+    },
+    {
+      "op": "click",
+      "target": "trade.send"
+    },
+    {
+      "op": "assert_action",
+      "type": "ActionCounterTradeDeal",
+      "fields": {
+        "deal_id": "incoming-counter",
+        "counter_country_tag": "UKR",
+        "offered_assets": [
+          {
+            "type": "cash",
+            "amount": 1000
+          }
+        ],
+        "requested_assets": [
+          {
+            "type": "cash",
+            "amount": 500
+          }
+        ]
+      }
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.outgoing.row"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.view"
+    },
+    {
+      "op": "click",
+      "target": "trade.deal.outgoing.withdraw"
+    },
+    {
+      "op": "assert_action",
+      "type": "ActionWithdrawTradeDeal",
+      "fields": {
+        "deal_id": "outgoing",
+        "source_country_tag": "UKR"
+      }
+    }
+  ]
+}

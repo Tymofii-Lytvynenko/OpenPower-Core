@@ -1,0 +1,683 @@
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+
+@dataclass
+class GameEvent:
+    """
+    Base class for all internal simulation events.
+
+    Architecture Note:
+        Events are distinct from Actions.
+        - Actions: External commands FROM the user/network TO the engine.
+        - Events: Internal signals FROM one system TO another.
+
+        Using an Event Bus allows systems to be decoupled. For example, the
+        AudioSystem can listen for 'EventNewDay' to play a sound without
+        knowing anything about the TimeSystem.
+    """
+
+    pass
+
+
+@dataclass
+class DomainGameEvent(GameEvent):
+    """Marker for gameplay facts that belong in the persistent journal."""
+
+    pass
+
+
+@dataclass
+class EventTerritoryEntryAuthorized(GameEvent):
+    """Ephemeral diplomacy-to-military authorization for one validated invasion."""
+    order_id: str
+    player_id: str
+    unit_ids: tuple[str, ...]
+    source_country: str
+    target_country: str
+    target_region_id: int
+    target_latitude: float
+    target_longitude: float
+
+
+@dataclass
+class JournalState:
+    """Persistent append-only records used for debugging, replay, and UI delivery."""
+
+    domain_events: list[dict[str, Any]] = field(default_factory=list)
+    command_results: list[dict[str, Any]] = field(default_factory=list)
+
+    def append_domain_event(
+        self,
+        event: DomainGameEvent,
+        *,
+        event_id: str,
+        tick: int,
+        source: str,
+        game_minute: int | None = None,
+    ) -> dict[str, Any]:
+        record = {
+            "event_id": event_id,
+            "tick": int(tick),
+            "source": source,
+            "event_type": type(event).__name__,
+            "payload": asdict(event),
+        }
+        if game_minute is not None:
+            record["game_minute"] = int(game_minute)
+        self.domain_events.append(record)
+        return record
+
+    def append_command_result(self, record: dict[str, Any]) -> None:
+        self.command_results.append(dict(record))
+
+
+@dataclass
+class EventNewDay(GameEvent):
+    """
+    Fired once when the date changes (at 00:00).
+    Used by Economy (taxes), Population (growth), and Politics systems.
+    """
+
+    day: int
+    month: int
+    year: int
+
+
+@dataclass
+class EventNewHour(GameEvent):
+    """
+    Fired every in-game hour.
+    Used for granular updates like day/night cycle lighting or military movement steps.
+    """
+
+    hour: int
+    total_minutes: int
+
+
+@dataclass
+class EventRealSecond(GameEvent):
+    """
+    Fired once per real-world second (approx 1Hz).
+    Used for pacing economy/resource ticks to avoid CPU spikes
+    while maintaining smooth progression.
+    """
+
+    game_seconds_passed: float  # How much in-game time happened in this real second?
+    is_paused: bool
+
+
+@dataclass
+class EventMessageCreated(DomainGameEvent):
+    """
+    Fired when a new inbox message is appended to the world state.
+    """
+
+    message_id: str
+    country_tag: str
+    category: str
+
+
+@dataclass
+class EventTreatyProposed(DomainGameEvent):
+    """
+    Fired when a treaty proposal is queued for review.
+    """
+
+    treaty_id: str
+    source_country_tag: str
+    target_country_tag: str
+
+
+@dataclass
+class EventEconomicTransition(DomainGameEvent):
+    """Records an accepted, rejected, or completed economic/debt transition."""
+
+    event_type: str
+    country_id: str
+    source_id: str
+    indicator: str
+    previous_value: float
+    new_value: float
+    reason: str
+    at_minute: int
+
+
+@dataclass
+class EventTreatyRefused(DomainGameEvent):
+    """
+    Fired when a country rejects a treaty proposal.
+    """
+
+    treaty_id: str
+    responder_country_tag: str
+    source_country_tag: str = ""
+    title: str = ""
+    accepted_country_tags: tuple[str, ...] = ()
+    reason: str = ""
+
+
+@dataclass
+class EventWarStarted(DomainGameEvent):
+    """
+    Fired when a new war entry becomes active.
+    """
+
+    war_id: str
+    attacker_tag: str
+    defender_tag: str
+
+
+@dataclass
+class EventWarEnded(DomainGameEvent):
+    """Records the authoritative closure of a war and its participant set."""
+
+    war_id: str
+    leader_a: str
+    leader_b: str
+    participants: tuple[str, ...]
+    outcome: str
+    at_minute: int
+
+
+@dataclass
+class EventPeaceDealProposed(DomainGameEvent):
+    """Records a structured settlement sent to the opposing war participants."""
+
+    deal_id: str
+    war_id: str
+    proposer_country_id: str
+    responding_countries: tuple[str, ...]
+    at_minute: int
+
+
+@dataclass
+class EventPeaceDealResolved(DomainGameEvent):
+    """Records the final response to a structured settlement."""
+
+    deal_id: str
+    war_id: str
+    status: str
+    responding_countries: tuple[str, ...]
+    at_minute: int
+    reason: str = ""
+
+
+@dataclass
+class EventWarExhaustionUpdated(DomainGameEvent):
+    """Publishes the current country-level pressure generated by an active war."""
+
+    war_id: str
+    country_id: str
+    exhaustion_index: float
+    peace_desire: float
+    at_minute: int
+
+
+@dataclass
+class EventCoalitionChanged(DomainGameEvent):
+    """Publishes formation, membership changes, or dissolution of a defensive pact."""
+
+    pact_id: str
+    primary_target_country_id: str
+    member_country_ids: tuple[str, ...]
+    status: str
+    threat_score: float
+    at_minute: int
+
+
+@dataclass
+class EventAggressiveExpansionUpdated(DomainGameEvent):
+    """Publishes rolling expansion pressure used by coalition policy and map overlays."""
+
+    country_id: str
+    threat_score: float
+    unprovoked_wars_365d: int
+    occupied_regions_365d: int
+    at_minute: int
+
+
+@dataclass
+class EventBattleStarted(DomainGameEvent):
+    """
+    Fired when combat begins in a region.
+    """
+
+    battle_id: str
+    region_id: int
+    war_id: str = ""
+    side_a_countries: tuple[str, ...] = ()
+    side_b_countries: tuple[str, ...] = ()
+    started_at_minute: int = 0
+
+
+@dataclass
+class EventBattleEnded(DomainGameEvent):
+    """
+    Fired when an active battle resolves.
+    """
+
+    battle_id: str
+    victor_tag: str
+    victor_side: str = ""
+    region_id: int = 0
+    concluded_at_minute: int = 0
+    side_a_losses: int = 0
+    side_b_losses: int = 0
+    participant_countries: tuple[str, ...] = ()
+    side_a_country_ids: tuple[str, ...] = ()
+    side_b_country_ids: tuple[str, ...] = ()
+
+
+@dataclass
+class EventBattleUpdated(DomainGameEvent):
+    """Fired when an active battle's canonical status or strength changes."""
+
+    battle_id: str
+    region_id: int
+    status: str
+    round: int = 0
+    side_a_countries: tuple[str, ...] = ()
+    side_b_countries: tuple[str, ...] = ()
+    side_a_strength: float = 0.0
+    side_b_strength: float = 0.0
+    balance: float = 0.0
+    updated_at_minute: int = 0
+    side_a_losses: int = 0
+    side_b_losses: int = 0
+
+
+@dataclass
+class EventOccupationChanged(DomainGameEvent):
+    """Records a change of military controller without implying ownership changed."""
+
+    region_id: int
+    previous_controller: str
+    controller: str
+    source: str
+    at_minute: int
+
+
+@dataclass
+class EventTerritoryOwnershipChanged(DomainGameEvent):
+    """Records a land transfer so diplomacy can assess its regional impact."""
+
+    region_id: int
+    previous_owner: str
+    owner: str
+    source: str
+    at_minute: int
+
+
+@dataclass
+class EventTreatyLifecycleChanged(DomainGameEvent):
+    """Records an effective agreement lifecycle or membership transition."""
+
+    treaty_id: str
+    treaty_type: str
+    transition: str
+    country_ids: tuple[str, ...]
+    at_minute: int
+    reason: str = ""
+    proposal_id: str = ""
+
+
+@dataclass
+class EventBattleParticipantRejected(DomainGameEvent):
+    """Explains why a physically present country was omitted from a battle."""
+
+    battle_id: str
+    country_id: str
+    reason: str
+    at_minute: int = 0
+
+
+@dataclass
+class EventUnitReadinessStarted(DomainGameEvent):
+    """Fired when a unit begins a timed readiness transition."""
+
+    unit_id: str
+    transition_id: str
+    from_status: str
+    target_status: str
+    stage: str
+    started_at_minute: int
+    completes_at_minute: int
+
+
+@dataclass
+class EventUnitReadinessCompleted(DomainGameEvent):
+    """Fired when a readiness transition reaches its completion boundary."""
+
+    unit_id: str
+    transition_id: str
+    status: str
+    completed_at_minute: int
+    released_order_id: str = ""
+
+
+@dataclass
+class EventUnitReadinessCanceled(DomainGameEvent):
+    """Fired when combat or an explicit command cancels a transition."""
+
+    unit_id: str
+    transition_id: str
+    status: str
+    canceled_at_minute: int
+    reason: str
+
+
+@dataclass
+class EventProductionCompleted(DomainGameEvent):
+    """
+    Fired when a production order finishes.
+    """
+
+    order_id: str
+    country_tag: str
+
+
+@dataclass
+class EventResearchCompleted(DomainGameEvent):
+    """
+    Fired when a research branch reaches completion.
+    """
+
+    track_id: str
+    country_tag: str
+    branch: str
+
+
+@dataclass
+class EventBudgetChanged(DomainGameEvent):
+    """
+    Fired when a country's budget allocations are updated.
+    """
+
+    country_tag: str
+
+
+@dataclass
+class EventResourceProductionIncreased(DomainGameEvent):
+    """Records an accepted country-level resource production investment."""
+
+    country_id: str
+    resource_id: str
+    increase_percent: int
+    previous_production: float
+    new_production: float
+    investment_cost_usd: float
+    at_minute: int
+
+
+@dataclass
+class EventRandomEventTriggered(DomainGameEvent):
+    """
+    Fired when a new random event (disaster, boom, etc.) activates in a region.
+    Other systems can subscribe to apply gameplay effects (economy penalties,
+    population loss, etc.) without coupling to RandomEventsSystem.
+    """
+
+    event_id: str
+    event_type: str
+    region_id: int
+    severity: float  # 0.0–1.0 scale for future effect magnitude
+    # Defaults preserve old save/test constructors while exposing deterministic context.
+    seed: int = 0
+    category: str = "disaster"
+
+
+@dataclass
+class EventRandomEventLifecycleChanged(DomainGameEvent):
+    """Records a readable terminal or skipped random-event transition."""
+
+    event_id: str
+    event_type: str
+    status: str
+    reason: str
+    at_minute: int
+
+
+@dataclass
+class EventSystemError(DomainGameEvent):
+    """
+    Fired when a simulation system encounters a runtime error.
+    Used for centralized error tracking and telemetry in the client.
+    """
+    system_id: str
+    error_message: str
+    traceback_text: str
+
+
+@dataclass
+class EventMigrationFlowCreated(DomainGameEvent):
+    """Records a newly authorized directional population movement."""
+
+    flow_id: str
+    origin_region_id: int
+    destination_region_id: int
+    population_count: int
+    reason_code: str
+    at_minute: int
+
+
+@dataclass
+class EventMigrationFlowResolved(DomainGameEvent):
+    """Records a terminal or completed migration-flow outcome."""
+
+    flow_id: str
+    status: str
+    population_count: int
+    reason_code: str
+    at_minute: int
+
+
+@dataclass
+class EventMigrationPolicyUpdated(DomainGameEvent):
+    """Records an accepted effective-dated migration policy change."""
+
+    country_id: str
+    effective_at_minute: int
+    source: str
+    at_minute: int
+
+
+@dataclass
+class EventMigrationSignalUpdated(DomainGameEvent):
+    """Publishes the current migration signals for downstream systems."""
+
+    country_id: str
+    political_pressure: float
+    service_pressure: float
+    net_flow: int
+    at_minute: int
+    law_pressure: float = 0.0
+
+
+@dataclass
+class EventRecognitionCaseOpened(DomainGameEvent):
+    """Records the opening of a vote on a completed regional annexation."""
+
+    case_id: str
+    region_id: int
+    claimant_id: str
+    former_owner_id: str
+    deadline_at_minute: int
+
+
+@dataclass
+class EventRecognitionVoteChanged(DomainGameEvent):
+    """Records a valid recognition vote or vote replacement."""
+
+    case_id: str
+    country_id: str
+    vote: str
+    at_minute: int
+
+
+@dataclass
+class EventRecognitionCaseResolved(DomainGameEvent):
+    """Records the strict-majority result of a recognition case."""
+
+    case_id: str
+    region_id: int
+    status: str
+    yes_votes: int
+    eligible_voters: int
+    at_minute: int
+
+
+@dataclass
+class EventRecognitionWithdrawn(DomainGameEvent):
+    """Records recognition being withdrawn after control of the region changes."""
+
+    case_id: str
+    region_id: int
+    claimant_id: str
+    at_minute: int
+
+
+@dataclass
+class EventPoliticalLawTransitionScheduled(DomainGameEvent):
+    """Records that an authorized law change will become effective later."""
+
+    country_id: str
+    law_id: str
+    transition_id: str
+    effective_at_minute: int
+
+
+@dataclass
+class EventPoliticalLawTransitionResolved(DomainGameEvent):
+    """Records the effective or cancelled result of a law transition."""
+
+    country_id: str
+    law_id: str
+    transition_id: str
+    status: str
+    reason: str
+    at_minute: int
+
+
+@dataclass
+class EventCountryIdentityPolicyChanged(DomainGameEvent):
+    """Records a country changing the legal status of a language or religion."""
+
+    country_id: str
+    identity_type: str
+    identity_id: str
+    previous_status: str
+    new_status: str
+    population_share: float
+    at_minute: int
+    reason: str
+
+
+@dataclass
+class EventCountryIdentityCompositionChanged(DomainGameEvent):
+    """Records policy-driven self-identification shifts without changing population."""
+
+    country_id: str
+    identity_type: str
+    source_identity_id: str
+    destination_identity_id: str
+    share_points: float
+    at_minute: int
+
+
+@dataclass
+class EventDiplomaticTradeChanged(DomainGameEvent):
+    """Records a proposal, response, withdrawal, or execution of a trade package."""
+
+    deal_id: str
+    source_country_id: str
+    target_country_id: str
+    status: str
+    reason: str
+    at_minute: int
+
+
+@dataclass
+class EventPoliticalElectionResolved(DomainGameEvent):
+    """Records a deterministic election outcome and next ruling authority."""
+
+    country_id: str
+    election_id: str
+    winner_party_id: str
+    turnout: float
+    at_minute: int
+    coalition_party_ids: tuple[str, ...] = ()
+
+
+@dataclass
+class EventPoliticalElectionOverrideApplied(DomainGameEvent):
+    """Records an authorized election schedule or succession override."""
+
+    country_id: str
+    override_id: str
+    override_type: str
+    next_election_at_minute: int
+    at_minute: int
+    ruling_party_id: str = ""
+
+
+@dataclass
+class EventPoliticalCrisisChanged(DomainGameEvent):
+    """Records a political crisis lifecycle transition and its reason."""
+
+    country_id: str
+    crisis_id: str
+    crisis_type: str
+    status: str
+    reason: str
+    at_minute: int
+
+
+@dataclass
+class EventGovernmentFormChanged(DomainGameEvent):
+    """Records a successful atomic government transition."""
+
+    country_id: str
+    previous_form_id: str
+    new_form_id: str
+    ruling_party_id: str
+    at_minute: int
+    reason: str
+
+
+@dataclass
+class EventMartialLawChanged(DomainGameEvent):
+    """Records an authoritative martial-law status change."""
+
+    country_id: str
+    previous_status: bool
+    new_status: bool
+    at_minute: int
+    reason: str
+
+
+@dataclass
+class EventGovernmentCapitalChanged(DomainGameEvent):
+    """Records an authoritative change to the capital region."""
+
+    country_id: str
+    previous_region_id: int
+    new_region_id: int
+    at_minute: int
+    reason: str
+
+
+@dataclass
+class EventPoliticalPartyEligibilityChanged(DomainGameEvent):
+    country_id: str
+    changes: dict[str, bool]
+    government_form_id: str
+    at_minute: int
+
+
+@dataclass
+class EventCovertMissionReady(DomainGameEvent):
+    country_id: str
+    cell_id: str
+    mission_id: str
+    at_minute: int

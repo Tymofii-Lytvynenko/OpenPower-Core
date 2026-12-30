@@ -20,6 +20,9 @@ CommandValidator = Callable[[CommandEnvelope, GameState], str | None]
 class PreparedCommands:
     ready: tuple[CommandEnvelope, ...]
     rejected: tuple[CommandResult, ...]
+    # Module checkpoints need the submission order of both classes. Preserve
+    # ready/rejected projections for hosts applying atomic simulation batches.
+    ordered: tuple[CommandEnvelope | CommandResult, ...] = ()
 
 
 class CommandPipeline:
@@ -57,6 +60,7 @@ class CommandPipeline:
         ready: list[CommandEnvelope] = []
         deferred: list[CommandEnvelope] = []
         rejected: list[CommandResult] = []
+        ordered: list[CommandEnvelope | CommandResult] = []
         blocked_actors: set[str] = set()
 
         for command in self._pending:
@@ -70,15 +74,15 @@ class CommandPipeline:
 
             protocol_error = self._protocol_error(command)
             if protocol_error is not None:
-                rejected.append(
-                    self.result(
-                        command,
-                        tick,
-                        CommandStatus.REJECTED,
-                        COMMAND_PROTOCOL_ERROR,
-                        protocol_error,
-                    )
+                result = self.result(
+                    command,
+                    tick,
+                    CommandStatus.REJECTED,
+                    COMMAND_PROTOCOL_ERROR,
+                    protocol_error,
                 )
+                rejected.append(result)
+                ordered.append(result)
                 # An invalid envelope must not reserve the ID of a later valid retry.
                 continue
 
@@ -93,21 +97,22 @@ class CommandPipeline:
             self._seen_ids.add(command.command_id)
             self._last_sequence[command.actor_id] = command.sequence
             if validation_error is not None:
-                rejected.append(
-                    self.result(
-                        command,
-                        tick,
-                        CommandStatus.REJECTED,
-                        "validation_error",
-                        validation_error,
-                    )
+                result = self.result(
+                    command,
+                    tick,
+                    CommandStatus.REJECTED,
+                    "validation_error",
+                    validation_error,
                 )
+                rejected.append(result)
+                ordered.append(result)
                 continue
 
             ready.append(command)
+            ordered.append(command)
 
         self._pending = deferred
-        return PreparedCommands(tuple(ready), tuple(rejected))
+        return PreparedCommands(tuple(ready), tuple(rejected), tuple(ordered))
 
     def result(
         self,

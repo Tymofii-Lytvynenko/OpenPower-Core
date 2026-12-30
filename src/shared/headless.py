@@ -47,6 +47,13 @@ class ActionOutcome:
 
 @dataclass(frozen=True, slots=True)
 class InteractiveSession:
+    """Authoritative module loop; save actions execute synchronously.
+
+    The host stages the canonical successful ActionSaveGame receipt before
+    execution so the checkpoint includes its command cursor. Return an accepted
+    outcome only after the checkpoint is committed.
+    """
+
     state: GameState
     execute: Callable[[GameAction], ActionOutcome]
     advance: Callable[[float], None] | None = None

@@ -27,6 +27,7 @@ from src.shared.commands import (
     COMMAND_PROTOCOL_ERROR,
     LOCAL_SESSION_ACTOR_ID,
     CommandEnvelope,
+    CommandResult,
     CommandStatus,
     command_id_for,
 )
@@ -138,21 +139,11 @@ class ModuleSession:
         # Transport ticks order inputs even when the module's game clock is paused.
         self._tick += 1
         batch = self._pipeline.prepare(self.state, self._tick)
-        for result in batch.rejected:
-            self.state.journal.append_command_result(result.to_record())
-        for command in batch.ready:
-            outcome = self._execute(command.action)
-            status = (
-                CommandStatus.EXECUTED if outcome.accepted else CommandStatus.REJECTED
-            )
-            result = self._pipeline.result(
-                command,
-                self._tick,
-                status,
-                "" if outcome.accepted else "module_rejected",
-                outcome.message,
-            )
-            self.state.journal.append_command_result(result.to_record())
+        for item in batch.ordered:
+            if isinstance(item, CommandResult):
+                self.state.journal.append_command_result(item.to_record())
+            else:
+                self._execute_ready_command(item)
         if (
             self._advance is not None
             and not self.state.time.is_paused
@@ -160,6 +151,40 @@ class ModuleSession:
             and delta_time > 0
         ):
             self._advance(delta_time)
+
+    def _execute_ready_command(self, command: CommandEnvelope) -> None:
+        if isinstance(command.action, ActionSaveGame):
+            # The module persists synchronously inside its save handler. Stage
+            # the canonical success receipt so that the saved state carries
+            # this envelope's ID and actor cursor. Never publish a failed save
+            # as successful to the live journal.
+            result = self._pipeline.result(
+                command, self._tick, CommandStatus.EXECUTED, message="Checkpoint saved"
+            )
+            records = self.state.journal.command_results
+            receipt_index = len(records)
+            self.state.journal.append_command_result(result.to_record())
+            accepted = False
+            try:
+                outcome = self._execute(command.action)
+                accepted = outcome.accepted
+            finally:
+                if not accepted:
+                    records.pop(receipt_index)
+            if accepted:
+                return
+        else:
+            outcome = self._execute(command.action)
+
+        status = CommandStatus.EXECUTED if outcome.accepted else CommandStatus.REJECTED
+        result = self._pipeline.result(
+            command,
+            self._tick,
+            status,
+            "" if outcome.accepted else "module_rejected",
+            outcome.message,
+        )
+        self.state.journal.append_command_result(result.to_record())
 
 
 class GameSession:

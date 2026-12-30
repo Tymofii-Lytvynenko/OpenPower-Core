@@ -28,6 +28,6 @@ jobs:
       - name: Lint, format, typecheck, and architecture
         run: python -m tools.quality check
       - name: Run test suite with branch coverage
-        run: python -m pytest --cov --cov-branch --cov-report=xml:coverage.xml -q
+        run: xvfb-run -a python -m pytest --cov --cov-branch --cov-report=xml:coverage.xml -q
       - name: Dependency vulnerability audit
         run: python -m pip_audit

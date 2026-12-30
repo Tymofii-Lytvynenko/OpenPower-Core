@@ -762,14 +762,20 @@ class ModuleView(BaseImGuiView):
                     ):
                         self._esc_menu_open = False
                         self.ui.toggle_checkpoint_load()
-                    has_options = self.ui.manager.is_visible("OPTIONS") or any(
-                        e.id == "OPTIONS" for e in self.ui.manager.get_entries()
+                    panel_ids = {entry.id for entry in self.ui.manager.get_entries()}
+                    options_id = next(
+                        (
+                            panel_id
+                            for panel_id in ("SETTINGS", "OPTIONS")
+                            if panel_id in panel_ids
+                        ),
+                        None,
                     )
-                    if has_options and UIPrimitives.button(
+                    if options_id is not None and UIPrimitives.button(
                         "Options", test_id="esc_menu.options", size=(196, 26)
                     ):
                         self._esc_menu_open = False
-                        self.ui.manager.set_visible("OPTIONS", True)
+                        self.ui.manager.set_visible(options_id, True)
                     if UIPrimitives.button(
                         "Main Menu", test_id="esc_menu.main_menu", size=(196, 26)
                     ):

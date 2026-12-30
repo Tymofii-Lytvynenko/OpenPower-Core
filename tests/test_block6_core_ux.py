@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import arcade
+import pytest
 
 from src.client.services.audio_service import AudioService
 from src.client.services.game_settings_service import GameSettingsService
@@ -162,3 +163,46 @@ def test_module_view_escape_hierarchy() -> None:
     check(view._esc_menu_open is True)
     view.on_game_key_press(arcade.key.ESCAPE, 0)
     check(view._esc_menu_open is False)
+
+
+@pytest.mark.parametrize(
+    ("panel_ids", "expected_id"),
+    [
+        (("SETTINGS",), "SETTINGS"),
+        (("OPTIONS",), "OPTIONS"),
+        (("OPTIONS", "SETTINGS"), "SETTINGS"),
+        (("UNRELATED",), None),
+    ],
+)
+def test_module_view_escape_menu_opens_registered_settings_panel(
+    panel_ids: tuple[str, ...], expected_id: str | None
+) -> None:
+    view = ModuleView.__new__(ModuleView)
+    manager = PanelManager()
+    for panel_id in panel_ids:
+        manager.register(panel_id, Mock())
+    view._esc_menu_open = True
+    view.ui = SimpleNamespace(manager=manager, toggle_checkpoint_load=None)
+
+    # Exercise the actual menu dispatch without requiring an OpenGL window.
+    with (
+        patch("src.client.views.module_view.imgui") as imgui,
+        patch("src.client.views.module_view.UIPrimitives.button") as button,
+    ):
+        imgui.get_main_viewport.return_value.size = SimpleNamespace(x=1280, y=720)
+        imgui.begin.return_value = (True, True)
+        button.side_effect = lambda _label, *, test_id, size: (
+            test_id == "esc_menu.options"
+        )
+
+        check(view._render_esc_menu() is False)
+
+    offered_options = any(
+        call.kwargs["test_id"] == "esc_menu.options" for call in button.call_args_list
+    )
+    check(offered_options == (expected_id is not None))
+    check(view._esc_menu_open == (expected_id is None))
+    check(
+        [p.id for p in manager.get_entries() if p.visible]
+        == ([expected_id] if expected_id is not None else [])
+    )

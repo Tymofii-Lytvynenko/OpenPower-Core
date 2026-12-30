@@ -9,7 +9,7 @@ from types import MappingProxyType
 from src.core.map_data import RegionMapData
 from src.core.module_paths import module_paths
 from src.core.paths import resolve_region_map_path
-from src.engine.command_pipeline import CommandPipeline
+from src.engine.command_pipeline import CommandPipeline, CommandValidator
 from src.engine.journal import DomainEventJournal
 from src.engine.mod_manager import ModManager
 from src.engine.simulator import Engine
@@ -107,15 +107,20 @@ def _command_history(state: GameState) -> tuple[dict[str, int], set[str]]:
 
 
 class ModuleSession:
-    """Apply the local envelope protocol before handing an intent to the game."""
+    """Apply the envelope protocol before handing an intent to the game."""
 
-    def __init__(self, game: InteractiveSession):
+    def __init__(
+        self, game: InteractiveSession, *, authorize: CommandValidator | None = None
+    ):
         self.state = game.state
         self._execute = game.execute
         self._advance = game.advance
         sequences, seen = _command_history(self.state)
         self._pipeline = CommandPipeline(
-            validators=(validate_finite_payload, self._local_actor),
+            validators=(
+                validate_finite_payload,
+                authorize if authorize is not None else self._local_actor,
+            ),
             initial_sequences=sequences,
             initial_seen_ids=seen,
         )
@@ -130,6 +135,9 @@ class ModuleSession:
         if command.actor_id != LOCAL_SESSION_ACTOR_ID:
             return "Only the local player can submit commands on this connection."
         return None
+
+    def last_sequence(self, actor_id: str) -> int:
+        return self._pipeline.last_sequence(actor_id)
 
     def receive_command(self, command: CommandEnvelope) -> None:
         self._pipeline.submit(command)

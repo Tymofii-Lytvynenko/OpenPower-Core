@@ -10,7 +10,7 @@ from pathlib import Path
 from src.modding.scaffold import validate_mod_id
 from src.server.session import GameSession, ModuleSession
 from src.shared.config import GameConfig
-from src.shared.mods import discover_mods
+from src.shared.mods import discover_mods_in_dirs
 
 
 @dataclass(frozen=True)
@@ -26,11 +26,17 @@ class ModValidationReport:
 def validate_mod(project_root: Path, mod_id: str) -> ModValidationReport:
     root = project_root.resolve()
     normalized_id = validate_mod_id(mod_id)
-    available = discover_mods(root / "modules")
+    # The validator previously searched only the built-in modules directory,
+    # even when startup resolved the same module from an external search root.
+    # Use the requested module's normal configuration and discovery so paths,
+    # dependencies and duplicate-id checks match the authoritative runtime.
+    config = GameConfig(root, requested_mods=[normalized_id])
+    available = discover_mods_in_dirs(config.module_dirs)
     manifest = available.get(normalized_id)
     if manifest is None:
+        search_roots = ", ".join(str(path) for path in config.module_dirs)
         raise FileNotFoundError(
-            f"Module '{normalized_id}' was not found under {root / 'modules'}."
+            f"Module '{normalized_id}' was not found under {search_roots}."
         )
     if manifest.path.name != manifest.id:
         raise ValueError(
@@ -45,9 +51,6 @@ def validate_mod(project_root: Path, mod_id: str) -> ModValidationReport:
             f"Module '{normalized_id}' dependencies must be non-empty strings."
         )
 
-    config = GameConfig(root)
-    config.requested_mods = [normalized_id]
-    config.active_mods = [normalized_id]
     config.dev_mode = True
 
     with _project_import_path(root):

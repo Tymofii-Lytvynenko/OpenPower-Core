@@ -44,8 +44,16 @@ from src.shared.state import GameState
 from src.shared.system_interfaces import ISystem
 
 
-def headless_services(config: GameConfig | None = None) -> HeadlessServices:
+def headless_services(
+    config: GameConfig | None = None,
+    *,
+    checkpoint_schema_versions: Mapping[str, int] | None = None,
+) -> HeadlessServices:
     """Compose a local host without a window, map loader or IPC process."""
+
+    # Registry versions are a compatibility contract, not permission to
+    # inject generic default columns into an independent module's world.
+    versions = dict(checkpoint_schema_versions or {})
 
     def create_runtime(systems: Sequence[ISystem], dev_mode: bool) -> HeadlessRuntime:
         engine = Engine(dev_mode=dev_mode)
@@ -70,10 +78,14 @@ def headless_services(config: GameConfig | None = None) -> HeadlessServices:
         )
 
     def save(root: Path, name: str, state: GameState) -> bool:
-        return SaveWriter(storage(root)).save_game(state, name)
+        return SaveWriter(storage(root), checkpoint_schema_versions=versions).save_game(
+            state, name
+        )
 
     def load(root: Path, name: str) -> GameState | None:
-        return DataLoader(storage(root)).load_save(name)
+        return DataLoader(storage(root), checkpoint_schema_versions=versions).load_save(
+            name
+        )
 
     return HeadlessServices(create_runtime, save, load)
 
@@ -253,7 +265,10 @@ class GameSession:
                 config.user_data_dir, save_name, LOCAL_SESSION_ACTOR_ID, player_tag
             )
             with module_paths(active_mods):
-                return ModuleSession(provider.start(request, headless_services(config)))
+                services = headless_services(
+                    config, checkpoint_schema_versions=runtime.schemas.versions()
+                )
+                return ModuleSession(provider.start(request, services))
 
         report(0.2, "Server: Initializing IO subsystems...")
         loader = DataLoader(

@@ -1,6 +1,7 @@
 import dataclasses
 import shutil
 import tempfile
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -48,9 +49,15 @@ class SaveWriter:
     object reconstruction, Writer focuses on serialization and file I/O.
     """
 
-    def __init__(self, config: GameConfig):
+    def __init__(
+        self,
+        config: GameConfig,
+        *,
+        checkpoint_schema_versions: Mapping[str, int] | None = None,
+    ):
         self.config = config
         self.save_root = save_directory(config)
+        self.checkpoint_schema_versions = dict(checkpoint_schema_versions or {})
 
     def save_game(self, state: GameState, save_name: str) -> bool:
         """
@@ -141,15 +148,19 @@ class SaveWriter:
         """
         Internal serialization logic using Reflection.
         """
+        schema_versions = (
+            state.schema_registry.versions()
+            if state.schema_registry is not None
+            else {}
+        )
+        # Module-owned worlds can retain sparse tables and manage their own
+        # normalization while still declaring checkpoint compatibility.
+        schema_versions.update(self.checkpoint_schema_versions)
         meta_data = {
             "version": SAVE_FORMAT_VERSION,
             "timestamp": datetime.now().isoformat(),
             "active_mods": list(self.config.active_mods),
-            "schema_versions": (
-                state.schema_registry.versions()
-                if state.schema_registry is not None
-                else {}
-            ),
+            "schema_versions": schema_versions,
             "persistent_fields": list(persistent_state_field_names()),
             "checkpointed_systems": sorted(state.system_state.keys()),
         }

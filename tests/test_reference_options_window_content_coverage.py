@@ -3,10 +3,18 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
+import pytest
+from imgui_bundle import imgui as native_imgui
+from test_template_widgets_coverage import install_imgui
+
+from src.client.services.game_settings_service import GameSettingsService
 from src.client.ui.components import reference_options_window_content as options_module
 from src.client.ui.components.reference_options_window_content import (
     REFERENCEOptionsWindowContent,
 )
+from src.client.ui.components.settings_content import GameSettingsContent
+from src.client.ui.core import template_widgets as widgets_module
+from src.client.ui.core.template_widgets import TemplateWidgets
 
 checks = TestCase()
 
@@ -66,6 +74,7 @@ class FakeWidgets:
 class FakeSettingsContent:
     def __init__(self, *, autosave_enabled=True, validation_error=""):
         self.options = SimpleNamespace(
+            player_name="",
             autosave_enabled=autosave_enabled,
             autosave_incremental=True,
             autosave_interval_minutes=10,
@@ -124,6 +133,11 @@ def install(monkeypatch, *, session=None):
     imgui.get_scroll_y.return_value = 3.0
     imgui.is_item_hovered.return_value = False
     imgui.get_cursor_screen_pos.return_value = (7.0, 8.0)
+    imgui.get_frame_height_with_spacing.return_value = 20.0
+    imgui.is_window_appearing.return_value = False
+    imgui.begin_child.return_value = True
+    imgui.button.return_value = False
+
     FakeWidgets.clicks = set()
     FakeWidgets.toggles = {}
     FakeWidgets.rects = {}
@@ -153,20 +167,32 @@ def test_session_lifecycle_forwards_optional_settings_callbacks():
 
 
 def test_render_falls_back_without_layout_or_tab_geometry(monkeypatch):
-    install(monkeypatch, session=None)
     settings = FakeSettingsContent()
     content = REFERENCEOptionsWindowContent(settings, "menu")
-
-    content.render(max_height=120)
-    settings.render.assert_called_once_with(max_height=120)
-
-    session = FakeSession(tab_layout=False)
-    install(monkeypatch, session=session)
-    content.render(max_height=90)
-    session.apply_tab_page_runtime_geometry.assert_called_once_with(
-        "Options_Window/frmInner/tabOptions",
-    )
-    settings.render.assert_called_with(max_height=90)
+    for session, height in ((None, 120), (FakeSession(tab_layout=False), 90)):
+        imgui = install(monkeypatch, session=session)
+        # Native graphics routes to the real display/localization control group.
+        imgui.button.side_effect = lambda _label, **kwargs: (
+            kwargs["test_id"] == "menu.options.tab.graphics"
+        )
+        content.render(max_height=height)
+        checks.assertEqual(
+            [c.kwargs["test_id"] for c in imgui.button.call_args_list],
+            [
+                "menu.options.tab.profile",
+                "menu.options.tab.graphics",
+                "menu.options.tab.sound",
+            ],
+        )
+        imgui.begin_child.assert_called_once_with(
+            "##menu_native_options_graphics", (0.0, height - 20.0), False
+        )
+        if session is not None:
+            session.apply_tab_page_runtime_geometry.assert_called_once_with(
+                "Options_Window/frmInner/tabOptions"
+            )
+    checks.assertEqual(settings.render_content.call_count, 2)
+    settings.render.assert_not_called()
 
 
 def test_tab_buttons_use_existing_rectangles_and_synthesize_final_source_tab(
@@ -396,3 +422,170 @@ def test_openpower_tab_handles_missing_rect_and_closed_child(monkeypatch):
     content.render()
     settings.render.assert_not_called()
     imgui.end_child.assert_called_once_with()
+
+
+@pytest.mark.parametrize("module_session", [False, True])
+def test_native_profile_sound_and_apply_discard_use_same_settings_draft(
+    monkeypatch, tmp_path, module_session
+):
+    path = tmp_path / "settings.json"
+    catalog = SimpleNamespace(list_screens=lambda: ())
+    service = GameSettingsService.from_path(path, display_catalog=catalog)
+    content = GameSettingsContent(service, None, staged=True)
+    editor = REFERENCEOptionsWindowContent(
+        content, "settings", source_tabs_only=module_session
+    )
+    imgui = install(monkeypatch)
+    imgui.is_window_appearing.return_value = True
+    imgui.checkbox.side_effect = lambda _label, value, **_kw: (True, not value)
+    imgui.input_text.side_effect = lambda label, value, *_args, **_kw: (
+        True,
+        "Олена" if label == "Player name" else "ProfileSave",
+    )
+    imgui.input_int.return_value = (True, 7)
+    controls = Mock() if module_session else None
+
+    editor.render(profile_controls=controls)
+
+    checks.assertEqual(content.options.player_name, "Олена" if module_session else "")
+    checks.assertTrue(content.options.autosave_enabled)
+    checks.assertEqual(content.options.autosave_name, "ProfileSave")
+    checks.assertEqual(content.options.autosave_interval_minutes, 7)
+    checks.assertFalse(service.settings.autosave_enabled)
+    if module_session:
+        controls.assert_called_once_with(True)
+
+    imgui.is_window_appearing.return_value = False
+    imgui.button.side_effect = lambda _label, **kwargs: (
+        kwargs["test_id"] == "settings.options.tab.sound"
+    )
+    imgui.slider_float.side_effect = lambda label, value, *_args, **_kw: (
+        True,
+        30.0 if label == "Music volume" else 80.0,
+    )
+    editor.render(profile_controls=controls)
+
+    checks.assertEqual(content.options.music_volume, 0.3)
+    checks.assertEqual(content.options.sound_volume, 0.8)
+    if module_session:
+        controls.assert_called_once_with(True)
+    editor.discard()
+    checks.assertEqual(content.options, service.settings)
+
+    # Apply real changes and verify they persisted across an independent reload.
+    editor._active_tab = 0
+    imgui.button.return_value = False
+    imgui.button.side_effect = None
+    editor.render(profile_controls=controls)
+    checks.assertIs(editor.apply(), True)
+    saved = GameSettingsService.from_path(path, display_catalog=catalog).settings
+    checks.assertTrue(saved.autosave_enabled)
+    checks.assertEqual(saved.autosave_name, "ProfileSave")
+    checks.assertEqual(saved.player_name, "Олена" if module_session else "")
+    imgui.button.side_effect = lambda _label, **kwargs: (
+        kwargs["test_id"] == "settings.options.tab.sound"
+    )
+    editor.render(profile_controls=controls)
+    checks.assertIs(editor.apply(), True)
+    saved = GameSettingsService.from_path(path, display_catalog=catalog).settings
+    checks.assertEqual(saved.music_volume, 0.3)
+    checks.assertEqual(saved.sound_volume, 0.8)
+
+
+def test_invalid_native_autosave_name_blocks_apply_and_returns_to_profile(
+    monkeypatch, tmp_path
+):
+    service = GameSettingsService.from_path(
+        tmp_path / "settings.json",
+        display_catalog=SimpleNamespace(list_screens=lambda: ()),
+    )
+    content = GameSettingsContent(service, None, staged=True)
+    editor = REFERENCEOptionsWindowContent(content, "settings")
+    imgui = install(monkeypatch)
+    imgui.checkbox.side_effect = lambda _label, value, **_kw: (False, value)
+    imgui.input_text.side_effect = lambda _label, value, *_args, **_kw: (False, value)
+    imgui.input_int.return_value = (False, 15)
+    content.update_options(autosave_enabled=True, autosave_name="../invalid")
+    editor._active_tab = 2
+    checks.assertIs(editor.apply(), False)
+    checks.assertEqual(editor._active_tab, 0)
+
+    editor.render()
+
+    checks.assertFalse(service.settings.autosave_enabled)
+    imgui.text_wrapped.assert_called_once_with(
+        content.autosave_validation_error,
+        test_id="options.source.profile.filename.error",
+    )
+
+
+def test_native_slot_flow_keeps_module_meter_interactive_only_inside_fallback(
+    monkeypatch,
+):
+    native = install_imgui(monkeypatch)
+    slider = Mock(return_value=(True, 0.75))
+    monkeypatch.setattr(widgets_module.UIPrimitives, "slider_float", slider)
+    ui = TemplateWidgets("Options_Window")
+    color = (1, 1, 1, 1)
+
+    with widgets_module.native_slot_flow():
+        checks.assertEqual(ui.meter_slider("ai", 0.5, "ai", color), (True, 0.75))
+        checks.assertEqual(
+            ui.meter_slider("ai", 0.5, "ai", color, enabled=False), (False, 0.5)
+        )
+
+    checks.assertEqual(ui.meter_slider("ai", 0.5, "ai", color), (False, 0.5))
+    checks.assertEqual(slider.call_count, 2)
+    native.begin_disabled.assert_any_call(True)
+    native.end_disabled.assert_called()
+
+
+def test_native_options_draws_all_pages_without_legacy_assets(tmp_path):
+    # This uses the real ImGui bindings and draw lists, not a window or GPU.
+    previous = native_imgui.get_current_context()
+    context = native_imgui.create_context()
+    try:
+        io = native_imgui.get_io()
+        io.display_size = (800.0, 600.0)
+        io.delta_time = 1 / 60
+        io.backend_flags |= native_imgui.BackendFlags_.renderer_has_textures
+        io.set_ini_filename(None)
+        service = GameSettingsService.from_path(
+            tmp_path / "settings.json",
+            display_catalog=SimpleNamespace(list_screens=lambda: ()),
+        )
+        draft = GameSettingsContent(service, None, staged=True)
+        draft.update_options(autosave_enabled=True)
+        checks.assertIs(draft.apply(), True)
+        editor = REFERENCEOptionsWindowContent(draft, "probe", source_tabs_only=True)
+        openings: list[bool] = []
+
+        def profile(opening: bool) -> None:
+            openings.append(opening)
+            ui = TemplateWidgets("Options_Window/frmInner/tabOptions/Tab1")
+            ui.text("lblAI", "AI aggressiveness")
+            ui.meter_slider("frmAI", 0.5, "probe.ai", (1.0, 1.0, 1.0, 1.0))
+
+        for tab in (0, 0, 1, 1, 2, 2):
+            native_imgui.new_frame()
+            native_imgui.set_next_window_pos((100.0, 100.0))
+            native_imgui.set_next_window_size((462.0, 329.0))
+            native_imgui.begin("SETTINGS")
+            editor._active_tab = tab
+            editor.render(profile_controls=profile)
+            # Match SP2's SDK footer: the buttons flow vertically without slots.
+            controls = TemplateWidgets("Options_Window/frmInner")
+            controls.button("btnConfirm", "APPLY", "settings.apply")
+            controls.button("btnCancel", "CANCEL", "settings.cancel")
+            checks.assertLessEqual(
+                native_imgui.get_item_rect_max().y,
+                native_imgui.get_window_pos().y + native_imgui.get_window_size().y,
+            )
+            native_imgui.end()
+            native_imgui.render()
+            checks.assertGreater(native_imgui.get_draw_data().total_vtx_count, 0)
+        checks.assertEqual(openings, [True, False])
+    finally:
+        native_imgui.destroy_context(context)
+        if previous is not None:
+            native_imgui.set_current_context(previous)

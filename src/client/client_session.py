@@ -101,6 +101,18 @@ class ClientSessionProxy:
         return command_id
 
     def tick(self, delta_time: float) -> None:
+        # Session replacement may dispose of this proxy on a background thread.
+        # Skip rendering polls while shutdown owns the process and queues;
+        # waiting for that lock could stall the UI for several seconds.
+        if not self._shutdown_lock.acquire(blocking=False):
+            return
+        try:
+            if not self._shutdown_started:
+                self._tick_live(delta_time)
+        finally:
+            self._shutdown_lock.release()
+
+    def _tick_live(self, delta_time: float) -> None:
         try:
             self.telemetry.refresh()
         except (OSError, EOFError, ValueError, RuntimeError):

@@ -315,15 +315,18 @@ class MainWindow(arcade.Window):
             self.current_view.on_resize(width, height)
 
     def on_update(self, delta_time: float):
-        if self.session:
+        # A background stop-game task may clear the window's session during
+        # this callback. Keep one stable reference for the complete poll.
+        session = self.session
+        if session is not None:
             # Grabs the latest IPC payload (Takes < 0.001 seconds!)
-            telemetry = getattr(self.session, "telemetry", None)
+            telemetry = getattr(session, "telemetry", None)
             if telemetry and telemetry.collector.enabled:
                 with telemetry.collector.measure("client.update_ms"):
-                    self.session.tick(delta_time)
+                    session.tick(delta_time)
                     self._sync_geo_language_to_session()
             else:
-                self.session.tick(delta_time)
+                session.tick(delta_time)
                 self._sync_geo_language_to_session()
 
     def on_close(self):

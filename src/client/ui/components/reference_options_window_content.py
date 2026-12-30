@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import cast
 
+from src.client.services.game_settings_service import GameSettings
 from src.client.ui.core.instrumented_imgui import imgui
+from src.client.ui.core.native_flow_controls import NativeFlowControls
 from src.client.ui.core.template_widgets import TemplateWidgets, native_slot_flow
 from src.client.ui.core.testability import semantic_region
 from src.client.ui.core.theme import GAMETHEME
@@ -99,36 +102,37 @@ class REFERENCEOptionsWindowContent:
         # requiring its assets. The old fourth OPENPOWER page maps to GRAPHICS.
         if self._active_tab > 2:
             self._active_tab = 1
+        controls = cast(NativeFlowControls, imgui)
         with native_slot_flow():
             for index, (key, label, _page) in enumerate(_SOURCE_TABS[:3]):
                 if index:
-                    imgui.same_line()
+                    controls.same_line()
                 selected = index == self._active_tab
-                imgui.push_style_color(
-                    imgui.Col_.button,
+                controls.push_style_color(
+                    controls.Col_.button,
                     GAMETHEME.colors.interaction_active
                     if selected
                     else GAMETHEME.colors.bg_input,
                 )
                 try:
-                    if imgui.button(
+                    if controls.button(
                         label, test_id=f"{self._test_id_prefix}.options.tab.{key}"
                     ):
                         self._active_tab = index
                 finally:
-                    imgui.pop_style_color()
+                    controls.pop_style_color()
             key, label, _page = _SOURCE_TABS[self._active_tab]
             # Leave room for the container-owned Apply/Cancel buttons.
             height = (
                 -34.0
                 if max_height is None
-                else max(1.0, max_height - imgui.get_frame_height_with_spacing())
+                else max(1.0, max_height - controls.get_frame_height_with_spacing())
             )
             with semantic_region(
                 f"{self._test_id_prefix}.options.tab.{key}.content",
                 f"{label.title()} options",
             ):
-                opened = imgui.begin_child(
+                opened = controls.begin_child(
                     f"##{self._test_id_prefix}_native_options_{key}",
                     (0.0, height),
                     False,
@@ -142,16 +146,17 @@ class REFERENCEOptionsWindowContent:
                         else:
                             self._render_native_sound()
                 finally:
-                    imgui.end_child()
+                    controls.end_child()
 
     def _render_native_profile(
         self,
         profile_controls: Callable[[bool], None] | None,
         opening: bool,
     ) -> None:
-        settings = self._settings_content.options
+        controls = cast(NativeFlowControls, imgui)
+        settings = cast(GameSettings, self._settings_content.options)
         if self._source_tabs_only:
-            changed, name = imgui.input_text(
+            changed, name = controls.input_text(
                 "Player name",
                 settings.player_name,
                 test_id="options.source.profile.player_name",
@@ -160,24 +165,24 @@ class REFERENCEOptionsWindowContent:
                 self._settings_content.update_options(player_name=name)
         if profile_controls is not None:
             profile_controls(opening)
-        changed, enabled = imgui.checkbox(
+        changed, enabled = controls.checkbox(
             "Autosave",
             settings.autosave_enabled,
             test_id="options.source.profile.autosave",
         )
         if changed:
             self._settings_content.update_options(autosave_enabled=enabled)
-        settings = self._settings_content.options
+        settings = cast(GameSettings, self._settings_content.options)
         if not settings.autosave_enabled:
             return
-        changed, incremental = imgui.checkbox(
+        changed, incremental = controls.checkbox(
             "Incremental save",
             settings.autosave_incremental,
             test_id="options.source.profile.incremental",
         )
         if changed:
             self._settings_content.update_options(autosave_incremental=incremental)
-        changed, interval = imgui.input_int(
+        changed, interval = controls.input_int(
             "Interval (minutes)",
             settings.autosave_interval_minutes,
             0,
@@ -188,7 +193,7 @@ class REFERENCEOptionsWindowContent:
             self._settings_content.update_options(
                 autosave_interval_minutes=max(1, interval)
             )
-        changed, name = imgui.input_text(
+        changed, name = controls.input_text(
             "Save file name",
             settings.autosave_name,
             test_id="options.source.profile.filename",
@@ -196,20 +201,21 @@ class REFERENCEOptionsWindowContent:
         if changed:
             self._settings_content.update_options(autosave_name=name)
         if self._settings_content.autosave_validation_error:
-            imgui.text_wrapped(
+            controls.text_wrapped(
                 self._settings_content.autosave_validation_error,
                 test_id="options.source.profile.filename.error",
             )
 
     def _render_native_sound(self) -> None:
-        settings = self._settings_content.options
-        for key, label, attr in (
-            ("music", "Music volume", "music_volume"),
-            ("sound", "Sound volume", "sound_volume"),
+        controls = cast(NativeFlowControls, imgui)
+        settings = cast(GameSettings, self._settings_content.options)
+        for key, label, attr, volume in (
+            ("music", "Music volume", "music_volume", settings.music_volume),
+            ("sound", "Sound volume", "sound_volume", settings.sound_volume),
         ):
-            changed, value = imgui.slider_float(
+            changed, value = controls.slider_float(
                 label,
-                getattr(settings, attr) * 100.0,
+                volume * 100.0,
                 0.0,
                 100.0,
                 "%.0f%%",

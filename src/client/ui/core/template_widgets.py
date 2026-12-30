@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import cast
 
 from src.client.ui.core.instrumented_imgui import imgui
+from src.client.ui.core.native_flow_controls import NativeFlowControls
 from src.client.ui.core.primitives import UIPrimitives
 from src.client.ui.core.testability import set_widget_value
 from src.client.ui.core.theme import GAMETHEME, with_alpha
@@ -781,7 +783,8 @@ class TemplateWidgets:
         if session is None or rect is None:
             if not _NATIVE_SLOT_FLOW.get():
                 return False, fraction
-            imgui.begin_disabled(not enabled)
+            controls = cast(NativeFlowControls, imgui)
+            controls.begin_disabled(not enabled)
             try:
                 changed, updated = UIPrimitives.slider_float(
                     "",
@@ -792,12 +795,12 @@ class TemplateWidgets:
                     test_id=test_id,
                     enabled=enabled,
                 )
-                if tooltip and imgui.is_item_hovered(
-                    imgui.HoveredFlags_.allow_when_disabled
+                if tooltip and controls.is_item_hovered(
+                    controls.HoveredFlags_.allow_when_disabled
                 ):
-                    imgui.set_tooltip(tooltip)
+                    controls.set_tooltip(tooltip)
             finally:
-                imgui.end_disabled()
+                controls.end_disabled()
             return (changed and enabled), updated if enabled else fraction
 
         fraction = max(0.0, min(1.0, float(fraction)))

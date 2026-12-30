@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import cast
+
 from src.client.services.game_settings_service import GameSettingsService
 from src.client.ui.components.reference_options_window_content import (
     REFERENCEOptionsWindowContent,
@@ -7,6 +9,7 @@ from src.client.ui.components.reference_options_window_content import (
 from src.client.ui.components.settings_content import GameSettingsContent
 from src.client.ui.core.containers import WindowManager
 from src.client.ui.core.instrumented_imgui import imgui
+from src.client.ui.core.native_flow_controls import NativeFlowControls
 from src.client.ui.core.panel_context import PanelRenderContext
 
 
@@ -30,13 +33,14 @@ class SettingsPanel:
             if self._content is None:
                 imgui.text_disabled("Settings unavailable.")
                 return True
-            if imgui.is_window_appearing():
+            controls = cast(NativeFlowControls, imgui)
+            if controls.is_window_appearing():
                 self._content.begin_session()
             self._content.render()
-            if imgui.button("APPLY", test_id="settings.apply"):
+            if controls.button("APPLY", test_id="settings.apply"):
                 return self._content.apply() is False
-            imgui.same_line()
-            if imgui.button("CANCEL", test_id="settings.cancel"):
+            controls.same_line()
+            if controls.button("CANCEL", test_id="settings.cancel"):
                 self._content.discard()
                 return False
             return True

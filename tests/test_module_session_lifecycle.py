@@ -164,3 +164,50 @@ def test_startup_failure_surfaces_boot_error_without_session() -> None:
 
     check(window.session is None)
     check(window.boot_error == "boom")
+
+
+def test_legacy_startup_uses_shared_screen_and_clean_return():
+    from src.client.services.legacy_session_setup import LegacySessionSetup
+    from src.client.tasks.stop_game_task import StopGameTask
+
+    session = _Session(
+        UIPlan((("base", None, UIExtension(build=lambda _: (), legacy_layout=True)),))
+    )
+    window = _window()
+    window.nav = NavigationService(window)
+    window.show_view = Mock()
+    with patch("src.client.views.module_setup_view.ModuleSetupView") as view_cls:
+        _boot(window, session)
+        args = view_cls.call_args.args
+        check(args[0] is window and isinstance(args[1], LegacySessionSetup))
+        check(args[2:] == (window.game_config, "preview"))
+        window.show_view.assert_called_once_with(view_cls.return_value)
+    with patch.object(window.nav, "show_loading") as loading:
+        window.nav.return_to_module_setup()
+        check(isinstance(loading.call_args.args[0], StopGameTask))
+    session.shutdown.assert_not_called()
+
+
+def test_legacy_freeplay_uses_validated_start_task_and_replaces_preview():
+    from src.client.tasks.freeplay_start_task import FreeplayStartTask
+
+    window = _window()
+    old_session = _Session(_plan(None))
+    replacement = _Session(_plan(None))
+    window.session = old_session
+    window._current_view = object()
+    window.nav = NavigationService(window)
+    window.show_view = Mock()
+    with (
+        patch.object(window.nav, "show_loading") as loading,
+        patch.object(window.nav, "show_game_view") as gameplay,
+    ):
+        window.nav.start_legacy_freeplay(window.game_config, "UKR")
+        task, on_success = loading.call_args.args
+        check(isinstance(task, FreeplayStartTask) and task.player_tag == "UKR")
+        on_success(
+            SimpleNamespace(session=replacement, player_tag="UKR", start_pos=None)
+        )
+        gameplay.assert_called_once_with(replacement, window.game_config, "UKR", None)
+        check(window.session is replacement)
+    old_session.shutdown.assert_called_once_with()

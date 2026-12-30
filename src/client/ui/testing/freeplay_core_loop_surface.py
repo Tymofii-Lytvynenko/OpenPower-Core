@@ -99,7 +99,7 @@ def build_freeplay_core_loop_surface(
                 open_profile,
                 open_party,
                 start_freeplay,
-                lambda: navigation.requests.append({"type": "scenario_setup_requested"}),
+                None,
                 lambda: navigation.show_main_menu(None, window.game_config),
             )
             profile.render(width, height)

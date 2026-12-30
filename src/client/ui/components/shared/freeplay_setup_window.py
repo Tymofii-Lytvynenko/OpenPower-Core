@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Protocol, cast
 
 from src.client.ui.core.containers import WindowManager
 from src.client.ui.core.instrumented_imgui import imgui
+
+
+class _ScenarioControls(Protocol):
+    """The dynamic ImGui adapter's typed controls used by the optional action."""
+
+    def button(self, label: str, *, test_id: str) -> bool: ...
+    def same_line(self) -> None: ...
 
 
 class FreeplaySetupWindow:
@@ -21,7 +29,7 @@ class FreeplaySetupWindow:
         on_open_profile: Callable[[], None],
         on_open_party: Callable[[], None],
         on_start: Callable[[], None],
-        on_open_scenarios: Callable[[], None],
+        on_open_scenarios: Callable[[], None] | None,
         on_cancel: Callable[[], None],
     ) -> None:
         window_open = True
@@ -61,13 +69,16 @@ class FreeplaySetupWindow:
         on_open_profile: Callable[[], None],
         on_open_party: Callable[[], None],
         on_start: Callable[[], None],
-        on_open_scenarios: Callable[[], None],
+        on_open_scenarios: Callable[[], None] | None,
         on_cancel: Callable[[], None],
     ) -> None:
         selected = str(selected_country_id or "").strip().upper()
         current_index = next(
-            (index + 1 for index, (country_id, _) in enumerate(country_options)
-             if str(country_id).strip().upper() == selected),
+            (
+                index + 1
+                for index, (country_id, _) in enumerate(country_options)
+                if str(country_id).strip().upper() == selected
+            ),
             0,
         )
         labels = ["Select a country", *(label for _, label in country_options)]
@@ -109,8 +120,14 @@ class FreeplaySetupWindow:
             imgui.end_disabled()
 
         imgui.same_line()
-        if imgui.button("SCENARIOS...", test_id="new_game.freeplay.scenarios.open"):
-            on_open_scenarios()
-        imgui.same_line()
+        # A local freeplay screen has no scenario callback until campaigns
+        # are enabled for players. Hide the action rather than offer a dead end.
+        if on_open_scenarios is not None:
+            controls = cast(_ScenarioControls, imgui)
+            if controls.button(
+                "SCENARIOS...", test_id="new_game.freeplay.scenarios.open"
+            ):
+                on_open_scenarios()
+            controls.same_line()
         if imgui.button("CANCEL", test_id="new_game.freeplay.cancel"):
             on_cancel()

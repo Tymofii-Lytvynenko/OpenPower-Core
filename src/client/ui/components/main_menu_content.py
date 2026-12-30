@@ -43,8 +43,6 @@ def build_main_menu_actions(
     on_singleplayer: Callable[[], None],
     on_load_game: Callable[[], None],
     on_exit: Callable[[], None],
-    *,
-    on_scenario: Callable[[], None] | None = None,
 ) -> tuple[MainMenuAction, ...]:
     return (
         MainMenuAction(
@@ -53,7 +51,8 @@ def build_main_menu_actions(
         ),
         MainMenuAction(
             "MULTIPLAYER", "main_menu.multiplayer", None, "btnMulti",
-            opens_screen="multiplayer",
+            enabled=False,
+            tooltip="Multiplayer is planned for a future release.",
         ),
         MainMenuAction(
             "SETTINGS", "main_menu.options", None,
@@ -76,7 +75,9 @@ def build_main_menu_actions(
             opens_tutorial="military",
         ),
         MainMenuAction(
-            "SCENARIO", "main_menu.scenario", on_scenario or on_singleplayer, "btnScenario",
+            "SCENARIO", "main_menu.scenario", None, "btnScenario",
+            enabled=False,
+            tooltip="Scenarios are planned for a future release.",
             screen="singleplayer",
         ),
         MainMenuAction(
@@ -94,13 +95,15 @@ def build_main_menu_actions(
         ),
         MainMenuAction(
             "INTERNET", "main_menu.multiplayer.internet", None, "btnHost",
-            tooltip="Opens the server list; server browsing is unavailable in OpenPower.",
+            enabled=False,
+            tooltip="Multiplayer is planned for a future release.",
             screen="multiplayer",
             join_mode="internet",
         ),
         MainMenuAction(
             "LAN", "main_menu.multiplayer.lan", None, "btnJoin",
-            tooltip="Opens the LAN server list; discovery is unavailable in OpenPower.",
+            enabled=False,
+            tooltip="Multiplayer is planned for a future release.",
             screen="multiplayer",
             join_mode="lan",
         ),
@@ -273,13 +276,14 @@ class MainMenuContent:
         for action in self._actions:
             if action.screen != page:
                 continue
-            if self._composer.draw_menu_button(
+            clicked = self._composer.draw_menu_button(
                 action.label,
                 test_id=action.test_id,
                 layout_slot=f"{layout_template}/frmInner/{action.layout_component_id}",
                 enabled=action.enabled,
                 tooltip=action.tooltip,
-            ):
+            )
+            if clicked and action.enabled:
                 if action.opens_tutorial is not None:
                     self._tutorial_guide.open(action.opens_tutorial)
                     self._show_settings = False

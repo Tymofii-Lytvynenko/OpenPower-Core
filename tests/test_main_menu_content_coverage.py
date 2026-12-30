@@ -51,7 +51,12 @@ def test_action_builders_keep_callbacks_and_unavailable_actions_explicit():
     by_id = {action.test_id: action for action in actions}
 
     assert by_id["main_menu.singleplayer"].opens_screen == "singleplayer"
-    assert by_id["main_menu.scenario"].callback is singleplayer
+    assert by_id["main_menu.scenario"].callback is None
+    assert not by_id["main_menu.scenario"].enabled
+    assert not by_id["main_menu.multiplayer"].enabled
+    assert by_id["main_menu.multiplayer"].opens_screen is None
+    assert not by_id["main_menu.multiplayer.internet"].enabled
+    assert not by_id["main_menu.multiplayer.lan"].enabled
     assert by_id["main_menu.custom_game"].enabled
     assert by_id["main_menu.custom_game"].callback is singleplayer
     assert "without a campaign scenario" in by_id["main_menu.custom_game"].tooltip
